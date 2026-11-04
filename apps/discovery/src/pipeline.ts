@@ -1,0 +1,113 @@
+/** The whole Milestone 1 pipeline as one function (used by the CLI and the e2e test). */
+import { existsSync, readFileSync } from "node:fs";
+import { chromium } from "playwright";
+import type { ApplicationStory, DiscoveryRun, ValidationReport } from "@adap/shared";
+import type { DiscoveryConfig } from "./config.js";
+import { prepareContext } from "./browser.js";
+import { discoverPages } from "./discover.js";
+import { runSafeProbes, runScenarios } from "./observe.js";
+import { RunState } from "./state.js";
+import { BASELINE_LIMITATIONS, generateBaseline } from "./story/deterministic.js";
+import type { AiStoryProvider, StoryInput } from "./story/provider.js";
+import { validateStory } from "./validate.js";
+import { buildKnowledge } from "./knowledge.js";
+import type { KnowledgePack } from "@adap/shared";
+
+export interface PipelineResult { run: DiscoveryRun; story: ApplicationStory; report: ValidationReport; knowledge: KnowledgePack; aiError?: string; sessionExpired: boolean }
+
+export async function runPipeline(
+  config: DiscoveryConfig,
+  opts: { headed?: boolean; ai?: AiStoryProvider | null; log?: (s: string) => void; scenariosOnly?: boolean; skipScenarios?: boolean; resumeFrom?: DiscoveryRun | null } = {},
+): Promise<PipelineResult> {
+  const log = opts.log ?? (() => {});
+  const state = new RunState(config);
+  if (opts.resumeFrom) {
+    state.seed(opts.resumeFrom);
+    state.resumedFrom = opts.resumeFrom.runId;
+    log(`Resuming from run ${opts.resumeFrom.runId}: ${state.pages.size} pages, ${state.interactions.filter((i) => i.decision === "executed").length} probes already done`);
+  }
+  const browser = await chromium.launch({ headless: !opts.headed });
+  try {
+    let storageState: string | undefined;
+    if (config.auth) {
+      if (!existsSync(config.auth.storageStatePath)) throw new Error(`No saved login session at ${config.auth.storageStatePath}. Run \`${config.auth.loginCommand}\` first.`);
+      storageState = config.auth.storageStatePath;
+    }
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ...(storageState ? { storageState } : {}) });
+    await prepareContext(ctx);
+    // Restore sessionStorage saved at login (some apps keep their login token there), before page scripts run.
+    const sessionFile = config.auth?.storageStatePath.replace(/\.json$/, ".session.json");
+    if (sessionFile && existsSync(sessionFile)) {
+      const saved = JSON.parse(readFileSync(sessionFile, "utf8")) as { origin: string; items: Record<string, string> };
+      if (Object.keys(saved.items).length) {
+        await ctx.addInitScript((s: { origin: string; items: Record<string, string> }) => {
+          if (location.origin !== s.origin) return;
+          for (const [k, v] of Object.entries(s.items)) if (sessionStorage.getItem(k) === null) sessionStorage.setItem(k, v);
+        }, saved);
+      }
+    }
+    const page = await ctx.newPage();
+    // Links with target=_blank open new tabs; close them so they don't pile up (the click is still observed).
+    ctx.on("page", (p) => { if (p !== page) void p.close().catch(() => {}); });
+    if (config.auth) {
+      await page.goto(new URL(config.knownRoutes[0] ?? "/", config.baseUrl).href, { waitUntil: "domcontentloaded" });
+      await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1500); // single-page apps redirect to their login page from script, after load
+      const landed = new URL(page.url());
+      const onLogin = config.auth.loginPathPattern && new RegExp(config.auth.loginPathPattern, "i").test(landed.pathname);
+      if (landed.origin !== new URL(config.baseUrl).origin || onLogin)
+        throw new Error(`Saved session is not logged in (landed on ${landed.origin}${landed.pathname}). Run \`${config.auth.loginCommand}\` again.`);
+      log("    session OK");
+    }
+    // Safety net: any confirm()/alert() a click opens is dismissed (= "Cancel"), unless the current
+    // scenario step explicitly allows accepting it (acceptDialog, used for approved owned-record deletes).
+    page.on("dialog", (d) => void ((state.acceptNextDialog ? d.accept() : d.dismiss()).catch(() => {})));
+    if (config.resetEndpoint && config.environment === "demo") await page.request.post(new URL(config.resetEndpoint, config.baseUrl).href);
+
+    // Each phase is isolated: a crash is logged and the run continues, so earlier evidence is kept.
+    const phase = async (name: string, fn: () => Promise<void>) => {
+      log(name);
+      try { await fn(); } catch (e) { log(`  ✗ ${name} crashed, keeping what was collected: ${(e as Error).message.split("\n")[0]}`); }
+    };
+    // --scenarios-only: skip the crawl and probes (scenario snapshots still register the pages they touch).
+    if (!opts.scenariosOnly) {
+      // --resume: the previous run's crawl is reused; only probes and scenarios continue.
+      if (state.resumedFrom) log("1/4 Skipped crawl (resuming: pages come from the previous run)");
+      else await phase("1/4 Discovering pages", () => discoverPages(state, page, log));
+      if (!state.sessionExpired) await phase("2/4 Safe probes", () => runSafeProbes(state, page, log));
+    } else log("1-2/4 Skipped discovery and probes (--scenarios-only)");
+    if (state.sessionExpired) log("2-3/4 Skipped: the session expired. The pages collected so far are still saved.");
+    else if (!opts.skipScenarios) await phase("3/4 Scenarios", () => runScenarios(state, page, config.scenarios, log));
+    else log("3/4 Skipped scenarios (--skip-scenarios)");
+    if (config.resetEndpoint && config.environment === "demo") await page.request.post(new URL(config.resetEndpoint, config.baseUrl).href);
+  } finally {
+    await browser.close();
+  }
+
+  log("4/4 Generating story");
+  const run = state.toRun();
+  const input: StoryInput = { run, scenarios: config.scenarios.map(({ id, title, approved, startPath, purpose }) => ({ id, title, approved, startPath, purpose })) };
+  const baseline = generateBaseline(input);
+  let aiSuggestions = null;
+  let aiError: string | undefined;
+  if (opts.ai) {
+    try {
+      log(`    asking ${opts.ai.name} (${opts.ai.model}) for suggestions…`);
+      aiSuggestions = await opts.ai.suggest(input, baseline);
+    } catch (e) {
+      aiError = (e as Error).message;
+      log(`    AI provider failed, keeping the deterministic baseline only: ${aiError}`);
+    }
+  }
+  const draft: ApplicationStory = {
+    appId: config.appId as ApplicationStory["appId"],
+    generatedAt: new Date().toISOString(),
+    baseline,
+    baselineGenerator: { name: "deterministic-v1", limitations: BASELINE_LIMITATIONS },
+    aiSuggestions,
+    aiGenerator: aiSuggestions && opts.ai ? { provider: opts.ai.name, model: opts.ai.model } : null,
+  };
+  const { story, report } = validateStory(draft, run);
+  const knowledge = buildKnowledge(run, story, config);
+  return { run, story, report, knowledge, sessionExpired: state.sessionExpired, ...(aiError ? { aiError } : {}) };
+}

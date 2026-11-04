@@ -1,0 +1,471 @@
+# Development Notes (running journal)
+
+Every implementation entry answers the same questions, so the reasoning is never lost:
+
+1. **What** was implemented
+2. **How** it works (with pointers to files)
+3. **Why** this way
+4. **Alternatives** that exist, and why we didn't use them
+5. **If no alternative exists**, why we aren't building one (or whether we should)
+6. **Known limits / follow-ups**
+
+Big, hard-to-reverse choices also get an ADR in [decisions/](decisions/).
+
+---
+
+## Entry template
+```
+## YYYY-MM-DD — <title>
+**What:**
+**How:**
+**Why:**
+**Alternatives considered:**
+**Why no alternative / why not build one:**
+**Limits & follow-ups:**
+```
+
+---
+
+## 2026-10-19 — POC design and project skeleton
+**What:** Wrote [POC.md](POC.md), created the folder skeleton (READMEs only, no code), and started ADRs 0001–0003.
+**How:** Split the system into four engines (DOM Engine, Explorer, Story Engine, Guide + Learning) so each can be built and tested on its own. The DOM Engine is a pure package because it is the riskiest and most reusable part.
+**Why:** The riskiest unknowns are (1) seeing across cross-origin frames and closed shadow roots, and (2) stable element identity. Milestones M1–M3 attack these before any AI work, because AI on top of unreliable element identity produces unreliable guidance.
+**Alternatives considered:** Server-side headless crawler (rejected for POC: needs credentials and MFA handling); CDP-only DOM access (rejected as primary: debugger banner and permission scare users and store reviewers); strict linear step lists (rejected: form fields are order-independent and pre-filled fields must be skippable).
+**Why no alternative / why not build one:** n/a yet.
+**Limits & follow-ups:** Open questions in POC.md §15 need answers before M5 (explorer safety in production vs sandbox).
+
+## 2026-10-19 — Open questions answered; POC updated to v0.2
+**What:** Recorded the seven decisions in POC.md §15 and updated the sections they affect: §6.2 (sandbox-only explorer), §10 (cost-first model choice and free options), §12 (strict org isolation).
+**How:** Chrome + Edge, Salesforce first, sandbox-only exploration, admin approval of stories, guide-only runtime, Claude at the lowest cost that works, and no cross-org data.
+**Why:** Haiku 5.5 costs about 1/40th of Opus 5.5 per token, and most of our AI tasks are classification or choosing from short lists. Opus 5.5 is kept only for process synthesis, which runs once per app, so its cost stays small. Isolation is enforced with Postgres Row-Level Security, so a bug in application code can't leak data across orgs.
+**Alternatives considered:** Local open models as the production LLM (free, but weaker structured output and we would host GPUs); paid embeddings API (unnecessary at POC scale); app-level-only tenant filtering (one missed WHERE clause leaks data, so we use RLS as a second wall).
+**Why no alternative / why not build one:** n/a.
+**Limits & follow-ups:** Haiku-vs-Opus quality must be measured on a labeled sample in M6 before we trust the cost plan. Sandbox-vs-production drift needs the health alerting described in §15.
+
+---
+
+## 2026-10-27 — Milestone 1: Application discovery and story generation
+
+**What:** A working pipeline that inspects our own demo app with Playwright, builds an inventory of pages, elements and selectors, runs safe and approved interactions, and generates an evidence-backed story. Optional Claude suggestions are kept separate. Output is JSON plus a developer viewer.
+
+**Run it:** `pnpm install`, `pnpm --filter @adap/discovery exec playwright install chromium`, `pnpm discover`, `pnpm viewer` and open http://localhost:4400. Tests: `pnpm test` (unit) and `pnpm test:e2e`.
+
+### Files, one by one
+
+| File | What it does | Why it exists |
+|---|---|---|
+| `packages/shared/src/model.ts` | zod schemas for Application, Page, UIElement, SelectorCandidate, UserInteraction, Observation, Process, ProcessStep, Evidence, ApplicationStory, ValidationReport | One definition gives both TS types and runtime validation. Needed because data comes from browsers, files and LLMs. |
+| `packages/shared/src/ids.ts` | FNV-1a hashes → `pg_…`, `el_…`, `sel_…` IDs | Deterministic IDs, so the same element gets the same ID on every run. |
+| `packages/dom-engine/src/analyze.ts` | `scanDocument()`: interactive elements, roles, names, ARIA, stable attrs, context, visibility, state, selector candidates; `checkSelectors()` for reload checks | The core of "seeing" a page. Pure browser code, so the extension can reuse it later. |
+| `…/roles.ts`, `accessible-name.ts` | Implicit ARIA roles, simplified accessible-name algorithm | Element meaning comes from what a user or screen reader sees, not from CSS classes. |
+| `…/stability.ts` | Dynamic-value heuristics (`input-4821`, hashes, UUIDs), sensitive-field detection | Keeps random IDs out of selectors. Keeps passwords and tokens out of the data entirely. |
+| `…/traverse.ts` | Deep walk through open shadow roots, plus closed roots via the shim | Modern apps (Salesforce LWC) hide controls inside shadow DOM. |
+| `…/selectors.ts` | Builds candidates (test-id, id, name, aria-label, role-name, css-path) and validates each one: match count, and whether it hits the right element | Identity and location are separate. Each address is checked, not trusted. |
+| `…/shadow-shim.ts` | Init script that wraps `attachShadow` to remember closed roots | Closed roots are otherwise invisible to page JS. |
+| `…/text.ts` | Whitespace cleanup, PII masking (email, phone, long tokens), URL sanitizing (query values → `*`) | Privacy by default on every string we persist. |
+| `fixtures/demo-crm/` | Zero-dependency CRM on two ports | A controlled environment with deliberate hard cases: dynamic IDs, open and closed shadow DOM, a cross-origin iframe, validation, a destructive button. |
+| `apps/discovery/src/config.ts`, `demo.config.ts` | Known routes, deny list, budgets, approved scenarios (targets given as role + name) | Exploration scope and permissions are explicit, reviewable data. |
+| `…/url-template.ts` | `/accounts/2` → `/accounts/{id}`, query keys only | Many URLs are one page. |
+| `…/risk.ts` | safe / input / mutating / destructive / external, conservative by default | The basis of the safety policy. |
+| `…/browser.ts` | Injects the analyzer into every frame, frame paths, settle-wait, locator building | The bridge between Playwright and the analyzer. |
+| `…/state.ts` | RunState: pages, element ID assignment (hash + ordinal for duplicates), selectors, observations | Turns raw scans into the data model. |
+| `…/discover.ts` | BFS crawl of routes and same-origin links, reload stability check, same-template comparison | Step 3. |
+| `…/observe.ts` | Safe probes and scenarios with a policy gate. Records before/after state, newly visible or hidden elements, validation messages, URL change, and expectation result. | Step 4. |
+| `…/story/deterministic.ts` | Baseline story from observations only | Works with no API key, and says plainly what it doesn't know. |
+| `…/story/provider.ts`, `anthropic.ts`, `llm-input.ts` | Replaceable AI provider. Claude gets a compact inventory, not the DOM. Output is zod-validated and forced to `ai-inference`/`unverified`. | Step 5. |
+| `…/validate.ts` | Reference check, step support check, provenance rules, schema parse | Step 6. |
+| `…/store.ts`, `cli/*.ts`, `viewer/` | JSON per run plus `latest/`, CLI, static viewer | Step 7. |
+
+### Key decisions (why this way, and alternatives)
+
+1. **Element identity = hash(page, frame, role, accessible name, stable key, form/landmark context, shadow hosts).** Selectors are separate records pointing at the element.
+   *Alternatives:* a DOM-position ID breaks on any layout change. A selector-as-ID breaks whenever the selector breaks. A random UUID per scan can't be matched across runs.
+   *Known limits:* renaming a label creates a new element. Duplicates such as two "View" links get position-based ordinals.
+2. **Selectors are validated, not just generated.** Every candidate records match count, whether it hits the right element, and whether it still works after a reload. The demo randomises input IDs on each load. The heuristic rejects those IDs, and the reload check would catch anything it missed.
+   *Alternative:* Playwright codegen-style "best selector" without validation. Rejected because it gives no evidence of quality.
+3. **Prefer CSS candidates when driving Playwright.** Our accessible-name algorithm is a simplified subset. It strips the `*` from "Opportunity Name *", and Chromium gives `<summary>` a different role. So `getByRole` with our name can miss, and this actually happened in the first run. CSS candidates resolve exactly as we validated them.
+   *Better future option:* compute names with Chrome's accessibility tree (CDP `Accessibility.getFullAXTree`) or the `dom-accessibility-api` library. Not done now, to keep the analyzer dependency-free. Revisit in the extension.
+4. **One scan per frame, including cross-origin frames.** Playwright can evaluate in any frame. This mirrors the extension design in ADR 0002, where a content script runs in every frame. Links inside iframes are recorded but not crawled in M1.
+5. **Closed shadow roots via an init-script shim** that keeps references without opening the roots. Playwright still cannot click inside them, and we record that honestly as "skipped-target-not-found". The extension will use `chrome.dom.openOrClosedShadowRoot`.
+6. **Safety policy.** Probes only run `safe` actions. Scenarios need `approved: true` and a demo or sandbox environment. Destructive and external actions are allowed only in the resettable demo. Every refusal is recorded as an interaction with a reason. `confirm()`/`alert()` dialogs are auto-dismissed. GET links are assumed safe except for deny-list matches, which is a stated assumption.
+7. **Two story sections.** `baseline` comes from deterministic rules over observations and is always present. `aiSuggestions` is optional and always `unverified`. Our code assigns provenance, not the model.
+   *Alternative:* one merged story. Rejected because users couldn't tell facts from guesses.
+8. **The validator removes bad items instead of failing the whole story.** Unknown element or page IDs go to `report.rejectedItems`. AI steps with no matching observed interaction are flagged `unsupported`. The baseline must be fully supported, or it's an error.
+9. **Scenario `purpose`.** A negative test ("save empty form") is a `validation-check`. Its messages attach to processes on the same page instead of producing a fake process. The first draft made it a process and wrongly said it "creates data".
+10. **Claude call:** model `claude-opus-5-5` (POC decision: the best model for synthesis), overridable with `ADAP_LLM_MODEL`, for example `claude-haiku-5-5` for cost. It uses structured output via `betaZodOutputFormat`, effort `medium`, streaming, and server-side refusal fallback (`fallbacks: "default"`) on models that support it. It checks for `refusal` and `max_tokens` stop reasons. *Not live-tested:* no API key in this environment. Unit tests cover the conversion and validation with a fake output.
+
+### Bugs found while building (kept for learning)
+- The demo CSS `section[role=tabpanel]{display:flex}` overrode the `hidden` attribute, so "hidden" panels were visible. The analyzer was right. Fixed in the demo with `[hidden]{display:none!important}`.
+- The browser's native "Please fill out this field." was reported for a `novalidate` form, where users never see it. The analyzer now skips those messages.
+- `pnpm view` is a built-in pnpm command, so the script is named `viewer`.
+- `import.meta.url` file paths broke under jsdom. Node-only code moved to `@adap/dom-engine/node`.
+
+### Verification results (2026-10-27)
+- `pnpm typecheck`: clean.
+- `pnpm test`: 5 files, 40 tests passed.
+- `pnpm test:e2e`: 6 tests passed (≈56 s, real Chromium).
+- `pnpm discover`: 7 pages, 66 elements, 157 selectors (all unique and correct, none broke on reload), 34 interactions (22 executed, 12 refused or skipped), 2 verified processes, validation OK.
+
+### Limits & follow-ups
+- English-only risk keywords. Simplified accessible names. No crawling inside iframes.
+- Shared layout elements (nav links) are stored once per page. Component-level identity comes later.
+- The story describes structure. Business meaning needs the AI section plus human review in the future Studio.
+- The Claude provider needs a live run with a key, plus an eval comparing Haiku 5.5 and Opus 5.5 (POC §10).
+
+---
+
+## 2026-10-27 — Salesforce support for the Milestone 1 pipeline
+
+**What:** The same discovery test can now target a Salesforce Lightning org: `pnpm sf:login` once, then `pnpm discover:sf`.
+
+**How (files):**
+| File | Change | Why |
+|---|---|---|
+| `apps/discovery/src/salesforce.config.ts` | Org URL, Sales-tab routes, deny list (logout, Setup, delete…), spinner selectors, 15 s timeouts, three scenarios | Salesforce scope and permissions as reviewable data |
+| `apps/discovery/src/configs.ts`, `cli/discover.ts` | `--config demo|salesforce` | The CLI was hard-wired to the demo |
+| `apps/discovery/src/cli/sf-login.ts` | Opens a visible browser; you log in (MFA ok); session saved to `.auth/salesforce.json` (mode 600, git-ignored) | No password ever passes through our code or chat |
+| `apps/discovery/src/pipeline.ts` | Loads the saved session; stops with an instruction if Salesforce redirects to login; closes popup tabs | Fail fast and clearly on an expired session |
+| `browser.ts` `settle()` | Also waits for configured spinners to disappear (max 15 s) | Lightning keeps long-polling connections open, so "network idle" alone is unreliable |
+| `shared/model.ts`, `observe.ts` | New actions `choose` (custom combobox → option) and `lookup` (type → pick suggestion) | Lightning's Stage and Account fields are not native `<select>`s |
+| `values.ts` | `{{run}}` and `{{date:+N}}` placeholders; date format read from Salesforce (`$A.get("$Locale.shortDateFormat")`), else M/d/yyyy | Unique record names per run; dates typed in the user's locale |
+| `state.ts` | Pages on another origin keep the origin in their template | The login page `/` must not merge with an app page `/` |
+| `observe.ts` probes | Automatic probes never follow links to other origins | Keeps the crawler inside the org |
+| `dom-engine/traverse.ts`, `accessible-name.ts` | Duck-typed shadow-root check; ID lookup fallback | LWC "synthetic shadow" objects may fail `instanceof ShadowRoot` |
+| `fixtures/demo-crm` | Added a custom combobox ("Lead source") and a lookup ("Campaign") | The new actions are covered by the e2e test before touching Salesforce |
+
+**Alternatives considered:**
+- *Salesforce CLI `sf org login web` + frontdoor URL:* clean, but the CLI is not installed here. It would be easy to add later.
+- *Username/password in env vars:* rejected. MFA breaks it, and secrets end up in shell history.
+- *OAuth connected app:* right for a product, but too much setup for a dev test.
+
+**Environment:** the Developer Edition org is treated as `sandbox`, per the POC decision "explore only in sandbox". Approved scenarios may create records. Destructive actions never run. There is no reset, so created records are printed for manual cleanup. Deleting them through Delete buttons was not approved.
+
+**Verified without a session (2026-10-27):** a missing session file and an empty session both stop with the correct message. The empty session was confirmed against the real org, which redirected to `my.salesforce.com`. Unit tests: 49 passed. e2e: 6 passed, including the new choose/lookup steps.
+
+**Not yet verified (needs your login):** everything inside Lightning. The likely friction points:
+- Lightning labels may be computed differently by our simplified accessible-name logic.
+- Record types may add a selection step.
+- The sample account "Edge Communications" may not exist in your org.
+- The "Complete this field" text may differ.
+The run reports each of these as a failed expectation rather than hiding it.
+
+---
+
+## 2026-10-27 — First real Salesforce run: three failures and their fixes
+
+The first `pnpm discover:sf` run against the Developer Edition org found problems the demo app could not.
+
+1. **"Disallowed method getElementById on ShadowRoot".** LWC synthetic shadow throws on this standard API. Because it was called inside the scan, one throw aborted the whole frame, and the Account and Opportunity list pages showed 0 elements.
+   *Fix:* `byId()` tries `getElementById`, then falls back to an `[id="…"]` query. Each element is also analysed inside its own try/catch, so a hostile element is skipped and counted in the scan notes instead of killing the scan.
+   *Lesson:* never assume standard DOM APIs behave inside framework-managed trees.
+2. **"Invalid URL" crash in safe probes.** `javascript:void(0)` links were sanitized to `nullvoid(0)`, and parsing that threw.
+   *Fix:* non-http(s) links are sanitized to just their scheme (`javascript:`). Origin checks use a non-throwing parser.
+3. **Crawl scope.** The navigation bar led the crawler into Chatter, Reports, Dashboards and Users, which used up the page budget.
+   *Fix:* a new `allowUrlPatterns` config, which for Salesforce allows Home plus Account, Contact, Opportunity and Lead pages only. "Budget reached" is logged once per template.
+
+**Resilience change:** the pipeline phases (discover, probes, scenarios) and every probe and scenario are isolated with try/catch. A crash is logged and the run continues to story generation with the evidence collected so far. Before this, one exception discarded 15 minutes of discovery.
+
+**Tests added:** a throwing `getElementById` on a shadow root, a throwing element API, and `javascript:` link sanitizing. Unit: 52 passed. e2e: 6 passed.
+
+### Follow-up the same day: getting "Create an opportunity" to pass on Salesforce
+
+| Symptom | Root cause (verified with a diagnostic script against the org) | Fix |
+|---|---|---|
+| `lookup "Account Name"` timed out | 1) The sample account "Edge Communications" doesn't exist in this org. 2) Lightning lookups only search on focus plus real keystrokes; `fill()` alone shows no suggestions. | Config uses "Acme Inc" (`SF_TEST_ACCOUNT` overrides it). Lookup = click, clear, `pressSequentially`, then pick. |
+| Risk of picking the wrong suggestion | The option 'Search Show more results for "Acme Inc"' also contains the typed text | `pickOption()` prefers exact text, then starts-with, then contains, and never helper rows (Search, Show more, Add New) |
+| Save "failed" although the record was created | Salesforce opens `/lightning/r/{recordId}/view` (short form), not `/lightning/r/Opportunity/{recordId}/view` | New `Expectation.urlTemplateAnyOf` |
+| Opportunity name masked as `[phone]` in the toast | The digits-only run tag matched the phone-number mask | Run tag is base36 (letters and digits) |
+| "To Do ListTo Do ListTo Do List" names | Salesforce repeats text for assistive tech, and textContent concatenates it | `collapseRepeats()` in accessible-name |
+| Many UI buttons refused as "mutating" | Close, Dismiss, Minimize, Refresh, Help… had no safe rule | Exact-name UI_ONLY list → `safe` |
+
+New flag `--scenarios-only` skips crawl and probes, for fast iteration (about 1 minute instead of about 15).
+
+**Result (2026-10-27 12:58 UTC):** all 3 scenarios passed on the org. 2 verified processes, validation OK, 0 selectors broke on reload in the scenario run. Unit 53/53, e2e 6/6.
+**Records created in the org by our runs:** `006gL00000YfCEXQA3` (run where Save worked but the URL check was too strict) and `006gL00000YfCUfQAN` (passing run). Both are named "Adap Test Opportunity …". Delete them when done.
+**Findings from the full crawl run (12:19):**
+- 914 elements over 7 pages, with native shadow DOM throughout.
+- 276 of 2032 selectors broke on reload. Mostly `css-path` inside shadow roots ("button") and role-names on data rows ("test"), which are data-driven and reorder.
+- 56 elements had no reload-stable selector.
+- This is the case for the multi-signal matching planned in POC §4.2.
+
+---
+
+## 2026-10-28 — Studio element-picker selector spec implemented
+
+**What:** Selector generation now follows `docs/specs/ELEMENT_SELECTOR_GENERATION.md`. The spec's CSS selector is the rank-1 selector for every element, with XPath and jQuery as alternates. Full write-up, measurements and open decisions: [reports/selector-generation-comparison.md](reports/selector-generation-comparison.md).
+
+**How (files):**
+- `packages/dom-engine/src/picker/pattern.ts`: Pattern model; CSS, XPath and jQuery writers (spec 3, 7).
+- `packages/dom-engine/src/picker/generate.ts`: climb (5), simplify (6), jQuery (8.2), shadow hosts (9.1). Also `QueryEngine`, which memoises queries per scan and enforces the 1 s trial limit.
+- `packages/dom-engine/src/picker/target.ts`: target rules (4), ready for the Studio picker UI.
+- `selectors.ts` / `analyze.ts`: `picker-css`, `picker-xpath` and `picker-jquery` candidates replace `css-path`. The semantic candidates stay as fallbacks.
+- `apps/discovery/src/browser.ts`: iframe selectors in frame paths (9.2). `targetFor()` resolves stored selectors in the page with spec semantics instead of Playwright's shadow-piercing CSS.
+- Config and CLI: `selectorAttributePriority`; opt-ins `--selector-exclude-dynamic` and `--selector-shadow-root`; `--skip-scenarios`, for crawls that create no records.
+
+**Why the executor change:** the spec's selector `select` was unique in the light DOM, but Playwright's CSS engine also matched a `<select>` inside a component's shadow root, causing a strict-mode violation. Uniqueness is only meaningful with the same query semantics it was tested with.
+
+**Alternatives considered:** passing selectors to Playwright as `css=` was rejected for the reason above. Tagging the target with a temporary attribute was rejected because it mutates the page and would pollute later attribute-based selectors.
+
+**Verification:** all 8 spec worked examples reproduce exactly. Unit 73/73, e2e 6/6. Demo comparison runs are in `output-compare/` (git-ignored).
+**Blocked:** the Salesforce comparison, because the saved session expired. Commands are in report §5.3.
+
+---
+
+## 2026-10-28 — Milestone 2: knowledge pack, answer server, extension with guided balloons
+
+**What:** From any page, the side panel answers "how do I…?" with an explanation, written steps that start from the current page, and **Guide me**. Guide me shows balloons until the task is complete, re-planning after every navigation. Plan and status: [PLAN-M2.md](PLAN-M2.md).
+
+**How (by layer):**
+| Layer | Files | Key idea |
+|---|---|---|
+| Knowledge pack | `packages/shared/src/knowledge.ts`, `apps/discovery/src/knowledge.ts`, `pnpm knowledge` | Run + story + **catalog** (human text) → page graph, process guides with user-facing step text + validated element refs, glossary. A catalog entry = admin approval to show a process |
+| Guide core | `packages/guide-core` | Deterministic intent matching (verbs, terms, aliases); Dijkstra over the page graph from the current page; "already partway" detection; off-site → "goto"; three-part answer |
+| Answer server | `apps/server` | `/api/ask`, `/api/plan`; optional Claude Haiku 5.5 picks the process and writes the explanation (steps always from the planner); key stays server-side |
+| Extension | `apps/extension` | Background owns the session (survives service-worker restarts), re-plans on `webNavigation` (incl. SPA), detects completion of the final navigating step; content script in all frames resolves elements with spec semantics, auto-skips filled fields, balloon in a shadow root |
+
+**Why these choices:**
+- **Planning is stateless on the server**, called again after every navigation. "Wherever the user goes" then needs no special cases: the planner always starts from the current page, and completed step IDs prevent repeats.
+- **Steps never come from the LLM.** They come from observed scenarios, so the guide can't invent a button. The LLM only does what it's good at: understanding the question and explaining concepts.
+- **Completion detection uses commit signals.** Clicks; native `change` events, which fire on blur, select change or a complete date, never mid-typing; or "value changed and focus left" for custom widgets. A manual **Done** is always available.
+- **skipIfFilled applies only to fields that were empty at discovery.** Edit forms are pre-filled by design, so auto-skipping there would make the edit guide skip everything.
+- **The final step is recognised by navigation:** leaving the final step's page and landing on its target page.
+
+**Alternatives considered:**
+- *Planning in the extension:* would need the pack and planner shipped to every frame. Rejected for now; the server can cache and later learn.
+- *Recording a fixed linear script per process:* this is the classic DAP approach, and it breaks as soon as the user starts elsewhere.
+- *WXT:* see ADR 0004.
+
+**Bugs found while building:**
+- "Edit" was misclassified as "pick a record". Fixed by requiring list/table context.
+- A bogus choice edge appeared from the edit page. Fixed by the same rule.
+- The pack origin was the discovery port, not the user's port. Discovery now uses or reuses 4310.
+- Chrome date inputs keep focus inside their own segments, so "moved on" never fired. Fixed with `change` events.
+- Bundles were 840 KB because importing via the shared index pulled in zod. Fixed with a dedicated url-template entry point; now 21 KB.
+- `/api/plan` failed off-site. Fixed by carrying `appId`.
+
+**Verification:** typecheck clean. Unit 95/95 (guide-core 18, server 4). e2e 9/9, including the real extension in Chromium: ask; guided edit from Settings across 4 pages; guided create from an account page with Account auto-skipped, a shadow-DOM field, and optional steps skipped.
+
+**Not verified yet:** Salesforce guidance (session expired; config, draft catalog and edit scenario are ready), and manual use in your own Chrome/Edge.
+**Housekeeping:** removed the README-only placeholder folders under `apps/extension/src/` from the original skeleton; the real sources replace them.
+
+---
+
+## 2026-10-28 — Server status page; account processes (create/edit) for demo and Salesforce
+
+**Issue reported:** "pnpm server shows not found". The server was running, but it only served `/api/*`, so opening http://localhost:4500 in a browser gave a 404. **Fix:** `GET /` now shows a status page: running, AI on/off, which apps and guides are loaded, and a hint when no knowledge pack exists yet.
+
+**Processes in scope (per the product owner):** create account, edit account, create opportunity, edit opportunity.
+- **Demo app:** added "New Account" (`/accounts/new`) and "Edit" (`/accounts/{id}/edit`) with a required-name check. Added scenarios `create-account`, `edit-account`, `save-empty-account` (validation check), and catalog text for both.
+- **Salesforce:** added `create-account` (creates "Adap Test Account …") and `edit-account` (opens that account from Recent, Edit, changes Website, Save), with draft catalog text. Approved by the product owner, including editing test records.
+
+**Fix found on the way:** validation tips were only collected from a process's start page. "Create an account" starts on the account list, so its "Account Name is required" tip was lost. Tips now come from every page the process passes through.
+
+**Gotcha:** `pnpm discover` reuses a demo app already on port 4310. A `pnpm demo` started before a code change serves the old pages, and the new scenarios then fail with "no element". Restart `pnpm demo` after updates (now noted in the README).
+
+**Verification:** unit 100/100 (adds account intent tests, including "create an opportunity for the Acme account" → create-opportunity). e2e 9/9.
+
+### Salesforce runs on 2026-10-28/29: what the org taught us
+
+| Finding | Fix |
+|---|---|
+| **Create account** and **create opportunity** pass on the real org | — |
+| **Edit** isn't a visible button on record pages in this org: it's inside the action ribbon's **"Show more actions" (▾)** menu | Edit scenarios: click "Show more actions", then menuitem "Edit". Catalog hints explain where ▾ is. Both edits verified end to end (`--only edit-account,edit-opportunity`) |
+| The "Recent" list view was stale and missed a record created moments earlier | Scenario steps whose target is missing reload the page once and retry |
+| Record links in `lightning-datatable` sit deeper than the 4 recorded ancestors, so "pick a record" wasn't detected and the step was tied to one test record | Record-list detection also looks at shadow hosts (`datatable`, `grid`, `list-view`, …) |
+| Tab links point to `/lightning/o/X/home`, which redirects to `/lightning/o/X/list`, so links didn't resolve and Home had almost no routes | Discovery records redirects as page **aliases**; link targets resolve through them |
+| Salesforce's "Complete this field" isn't exposed as an alert, so no validation tip was captured | Tips fall back to the text the validation check verified |
+| New flag `--only id,id` | Retry specific scenarios without creating new test records |
+
+**Not yet re-verified on Salesforce:** the last three fixes (aliases, datatable record picks, tip fallback). The session expired before the confirming run (Salesforce sessions last about 2 h). The current Salesforce knowledge pack predates these fixes.
+
+**Test infrastructure:** e2e hook timeouts raised to 15 min. On 2026-10-29 the machine's load average was 48 (Docker Desktop VM at ~120 % CPU), and a demo discovery that normally takes ~1 min took several minutes. That made the suites time out without any code regression.
+
+**Test records in the org** (named "Adap Test …", safe to delete): opportunities 006gL00000YfCEXQA3, 006gL00000YfCUfQAN, 006gL00000YiuFpQAJ, 006gL00000Yj0gDQAR; accounts 001gL000023CJliQAG, 001gL000023E8CfQAK.
+
+---
+
+## 2026-11-02 — Milestone 3, Phase 1: assessment (no code changes)
+
+The production-readiness requirements (Modules 1–6) were mapped against the codebase in [PLAN-M3.md](PLAN-M3.md): architecture, inventory, requirement-by-requirement status, gaps, proposed changes, sequence, files and open decisions D1–D6.
+
+**Baseline before any M3 change:** typecheck clean; unit 100/100 (1.3 s); e2e 9/9 (111 s). The 2026-10-29 e2e timeouts are confirmed as machine load (the same suite passes unchanged on an idle machine).
+
+**Key findings:**
+- The data recovery needs already exists at discovery time but isn't carried into the knowledge pack.
+- Element location is embedded in the content script.
+- There's no versioning and no server-side execution state.
+- AI isn't behind a provider port.
+- Autocomplete in the user's browser hits trusted-input limits on Salesforce lookups (decision D1).
+
+---
+
+## 2026-11-02 — M3 decisions; database (D2), tenant auth (D4), AI provider port (D3)
+
+**Decisions:** see [PLAN-M3.md §8](PLAN-M3.md). The test target changes to a customer sandbox (its specifics are tenant data, kept outside the repository). Salesforce stays as a regression target without API access (D6).
+
+**What was built:**
+| Part | Files | Notes |
+|---|---|---|
+| Persistence | `packages/persistence/{db,migrate,store}.ts`, `migrations/001_init.sql` | Postgres or PGlite behind one `Db`; tenants, hashed API keys, applications, immutable knowledge versions, workflow versions (hash-based), executions, audit, AI cost log. ADR 0005 |
+| Server restructure | `apps/server/src/{server,config,knowledge-source}.ts`, `security/auth.ts`, `ai/{provider,anthropic}.ts` | File mode vs database mode; `AuthProvider` (API keys; local-dev in file mode); per-tenant rate limit; 64 KB body limit; zod-validated bodies; audit without question text; `AiProvider` port with per-request usage/cost logging |
+| CLI | `apps/server/src/cli/db.ts` (`pnpm db …`) | migrate, create-tenant, create-key (shown once), revoke-key, import, status |
+| Discovery → DB | `apps/discovery/src/cli/discover.ts` | When `DATABASE_URL` is set, each run is saved as a new version for `--tenant` |
+| Extension | `background.ts`, `sidepanel.*` | API-key setting; sent as `Authorization: Bearer` |
+| Config | `.env.example`; scripts load `.env` (`tsx --env-file-if-exists`) | Secrets only on the server |
+| Guide | `docs/SETUP-POSTGRES.md` | Docker / Neon / embedded; link steps; Claude key; troubleshooting |
+
+**Why AI is a port with per-operation methods** (not a generic "prompt" function): each operation has its own input/output schema and model choice, results can be validated against the knowledge pack, and cost is attributed per operation and tenant. Operations are added per phase; only `intent` exists now, because no later operation has a real use yet (no placeholders that pretend to work).
+
+**Bug found by tests:** an ask from a page with no matching app returned before auditing. All asks are now audited.
+
+**Verification:** a CLI walkthrough on embedded Postgres (migrate → tenant → key → import → status → server 401 without key, 200 with key). Unit 113/113, including 6 persistence tests and 7 database-mode server tests (auth, tenant isolation, version pinning, validation 400/413, audit, AI cost, 429 rate limit).
+
+**Not done yet:**
+- A real Postgres instance (your choice from the guide).
+- A real Claude call (needs `ANTHROPIC_API_KEY`).
+- Executions aren't written by the extension yet (Phase 2c).
+- No OIDC.
+
+---
+
+## 2026-11-02 — Document-driven guidance; generic login; owned-record deletes; scoped discovery
+
+**Direction change from the product owner:** don't always crawl the whole application. Customers share their use cases; understanding those documents, and reading only their pages plus related pages, is more reliable. The tool must guide within the documents' scope **without AI**.
+
+**What was built:**
+| Part | Files | How it works |
+|---|---|---|
+| Content model | `shared/knowledge.ts`: `DocSource`, `FieldAnchor`, `Condition`, `Checklist`, `FieldTip` (+ `Reminder`), `ValidationRule`, `AppContent` | Checklists, field tips and rules are first-class in the knowledge pack next to processes. Anchors are **visible labels** (plus an optional screen hint); discovery upgrades them to verified selectors when it sees the field |
+| Customer content | the app's config (now in the database, see the 2026-11-04 entry) | Transcribed by hand from the customer's documents: a checklist with STOP items and conditional sections, a field tip with a numbered template and two reminders, and validation rules |
+| Content-only packs | `discovery/knowledge.ts buildContentPack`, `pnpm knowledge --content-only --tenant` | A pack from documents alone, with no run; saved as a DB version |
+| Answers | `guide-core/docs.ts`, `answer.ts` | Keyword/alias matching over checklists, tips, rules and "where is <field>?"; document answers win over processes when they match at least as well; AI never overrides a document answer |
+| Page runtime | `dom-engine/doc-runtime`, `extension/doc-guides.ts` | `LabelIndex` (accessible name → elements, one pass per check), `readValue` (option text, not internal value), conditions, template-aware completeness, `appendText` (keeps existing notes), `setBlocked` (disable + capture-click guard, reversible). Rules block Save while firing; tips show on focus; "before-click" reminders pause the click once (Go to field / Continue anyway); "on-value" reminders fire on a value transition. Checks run on DOM change, input and change events, debounced |
+| Panel | `sidepanel.*` | Open checklist (stop banner, special-handling toggles → conditional sections, ticks saved per record page, progress, Show me per anchored item); Show me for tips, rules and fields |
+| Server | `/api/content` | Tips, rules and checklists for the page's app (cached 60 s in the background worker) |
+| Generic login | `cli/login.ts` | Same-origin login detection (`loginPathPattern`, e.g. `/pre-login`) |
+| Owned deletes | `observe.ts policy`, config `ownedRecordsOnly / testDataPrefix / acceptDialog` | In a sandbox, a destructive step runs only if the scenario opted in AND opened a record named "Adap Test…" earlier in the same run; confirm() dialogs are accepted only for steps marked `acceptDialog` |
+| Scoped crawl | `discover.ts`, `config.crawl = "scoped"`, `relatedDepth` | Seeds = known routes + scenario start pages; links followed at most N hops |
+
+**Design decisions:**
+- **Labels, not selectors, as the primary anchor for document content.** Documents name fields by label, which lets guidance work before discovery and survive markup changes. Selectors from discovery are tried first when present.
+- **Template-aware completeness.** An inserted, unanswered numbered template doesn't count as complete. A regex alone couldn't tell "1. Current scope:" from "1. Current scope: weekly service".
+- **Non-restrictive tips vs. restrictive rules**, as the documents specify (a guidance tip never blocks; a data rule disables Save).
+
+**Bugs found by tests:**
+- My first completeness regex accepted a bare template.
+- A checklist item count in a test was wrong; the content matched the source document.
+- Balloon text lives in a shadow root, so tests must read the inner card.
+
+**Verification:** unit 139/139 (doc runtime in jsdom; document answers; policy). e2e 15/15: discovery (incl. sandbox scoped crawl and owned-record delete vs refused delete) and extension (incl. a rule blocking Save, a tip's reminder/template/Continue anyway/complete, a stage reminder, Show me).
+
+**Not verified then:** the real customer UI (labels assumed from the documents).
+
+---
+
+## 2026-11-02 — Correction: documents are context, discovery covers the whole application
+
+**Product owner:** "The document is only a reference … the tool should go through the whole application and discover the use cases; the document provides additional context and logical handling of a few use cases."
+
+**Changes:**
+| Change | Where | Notes |
+|---|---|---|
+| Customer crawl: **full** (`maxPages` 60), not scoped | the app's config | Scoped mode remains available for other cases |
+| Document-informed crawl priority | `discover.ts priorityTerms` | Terms from the documents' screens, labels and titles; links matching them are dequeued first (seeds always first). Doesn't exclude anything |
+| **Use cases discovered from the app** | `risk.ts isFormOpener`, `observe.ts` (openers probed first, visible elements only), `knowledge.ts` | A "New …" button is safe to open (discovery never presses the form's Save). From the opened form: required fields (or the first 8) + the Save button → a "Create <X>" guide with `source: "discovered"`, steps `unverified`. Skipped when a verified process already covers the same form |
+| Documents mapped onto the app | `knowledge.ts resolveAnchors`, `KnowledgePack.coverage`, `FieldAnchor.pageTemplates` | Every documented field is located on discovered pages. A verified element is attached only if the label is on exactly one page (a generic "Save" never borrows another page's selector) |
+| **Take me there** | `guide-core planToPage`, server `page:<template>` plans, background `showLabel`, panel button | "Where is …?" off-page → route → the field is highlighted on arrival |
+
+**Safety bug found by tests:** the navigation graph contained an edge through **Save** (from the create scenario's observed navigation), so "Take me there" would have created a record to reach a page. Navigation edges are now built only from elements classified **safe**.
+
+**Scoring fix:** "where is X?" now favours the field over tips/rules about it, and aliases equal to the anchor label are no longer counted twice.
+
+**Verification:** unit 143/143; e2e 18/18 (adds: Create Contact discovered without any save, coverage mapping, take-me-there from Settings to the opportunity edit page with the notes field highlighted).
+
+---
+
+## 2026-11-02 — Direct navigation to a named field (replaces step-by-step "Take me there")
+
+**Product owner:** don't guide step by step and don't look for the phrase "take me there". If the question names a single known field, open its page directly using the stored page URLs, highlight the field, and show a balloon with where you are and the path from your previous page.
+
+**How it works:**
+1. **Field index** (`KnowledgePack.fields`, built in `discovery/knowledge.ts`): every named control discovery saw (inputs, selects, checkboxes, buttons, tabs; not navigation links; not generic names like Save/Cancel) with the **page URL templates** it was visible on. Document fields found by discovery are a fallback source (coverage).
+2. **Resolver** (`guide-core/fieldnav.ts`): all label words present in the question → a match. Exactly one most-specific match is required (ambiguous → no jump). Page choice: the current page → a page with no record placeholder → a record page fillable from the current URL. `buildUrl` fills `{id}` from the current URL only when it shares the record path (e.g. `/opportunities/101` → `/opportunities/101/edit`). Otherwise `url = null`, and the closest record-free page on the route (the list) opens with a note to pick the record. Never an arbitrary stored record: that could lead someone to edit the wrong one.
+3. **Precedence** (`answer.ts`): process the user wants to perform (verb + object) → checklist → **single named field (navigate)** → other document content → definitions.
+4. **Extension:** the panel immediately sends `nav:go`; the background opens the URL **in the same tab** (or stays if already there) and, on load, sends `docs:point`; the content script waits for the field, then shows "You're on <page> · Here is <field> · Path from <previous page>: A → B → C · Also on: …", with **Show guidance** when the field has a document tip.
+
+**Why the path is shown even though we jump:** the user learns the real route for next time, which supports adoption rather than dependence.
+
+**Kept:** `planToPage` (guided route to a page) stays in guide-core and the API (`page:<template>` plans). It's no longer offered by the panel.
+
+**Verification:** unit 147/147, e2e 19/19 (incl. both direct-navigation scenarios). For a customer app, the field index fills in after the first whole-app discovery run; before that, field questions answer with document content and "Show me" on the current page.
+
+---
+
+## 2026-11-02 — Login fixes found on the first real customer-sandbox attempt
+
+| Problem | Root cause | Fix |
+|---|---|---|
+| `pnpm login --config X` → "Unknown option: 'config'" | `login` is a built-in pnpm command (like `view`) | Script renamed: `pnpm app:login` |
+| The login browser closed immediately | The app serves `/app` first and then redirects to `/pre-login` **from script**. The detector saw `/app` at the first instant and concluded "logged in" | The login window now stays open until the user presses **Enter** in the terminal. We then wait for the network to go idle plus 1.5 s and verify we're inside the app (not on a login path). If not, we say where the browser is and wait again |
+| Possible token in sessionStorage | Playwright's storage state saves cookies + localStorage only | Login also saves sessionStorage (`.auth/<app>.session.json`); discovery restores it with an init script before page scripts run |
+| Discovery's session check had the same timing trap | Same script redirect | Wait idle + 1.5 s before judging the landing page |
+
+Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the tool reported "Still not inside the app (… /pre-login)", kept waiting, and saved nothing.
+
+---
+
+## 2026-11-02 — First real customer-sandbox discovery: what went wrong, and the fixes
+
+**Observed:** about 25 app pages crawled, 2 discovered use cases, low document coverage. The product owner reported "no processes are recorded" and asked how a create task on a list page would be guided.
+
+**Timeline from the run's own observations:**
+- First 7 minutes: the crawl scanned the app's pages. This part worked.
+- Next 8 minutes: probes ran page by page and spent their budget on top-bar links the crawl had already covered.
+- Then the sandbox logged out. The app redirects to `/login` **from script, after the page loads**, so the "after `goto`" check passed. The tool then spent **an hour clicking on the login page** (81 "executed" probes recorded there).
+- The list page's **New** button was never reached, so that use case was never learned.
+
+**Fixes:**
+
+| Problem | Fix | Where |
+|---|---|---|
+| Logout not detected mid-probe | Every snapshot (before/after each click) checks the URL after settling. On a login page it throws `SessionExpiredError`; probes and scenarios stop and keep what they collected. Login pages are never registered as app pages | `observe.ts` `snapshot`, `state.ts` `isLoginUrl` |
+| One session (~15 min) can't cover crawl + probes | **`--resume`** loads `output/<app>/latest`, skips the crawl, and runs only the probes not done yet; anything recorded on a login page is dropped. Each login extends the same discovery | `store.ts` `loadLatestRun`, `RunState.seed`, `pipeline.ts`, CLI |
+| Probe budget spent on links already crawled | Probes are ordered **app-wide**: "New …" form openers first, pages the documents talk about first; links to pages already scanned are skipped | `runSafeProbes` |
+| A navigation per risky element just to record "not clicked" (825 page loads) | Refusals are recorded offline: the element and its risk are already known | `recordRefusal` |
+| Steps said "Choose a value for **this field**" | The app's dropdowns are named only by their placeholder ("Select One"). Their real name is in the wrapper's id/name (`<p-dropdown id="contactType">`). `fieldLabel()` humanises it ("Contact Type"; widget words like `momentCalendar` dropped; generated ids rejected). The field index carries the element's selectors because the label isn't its accessible name, and the extension's `LabelIndex` indexes the same derived label live | `dom-engine/field-label.ts`, `knowledge.ts`, `doc-runtime` |
+| "Create record" naming for a bare **New** button | Name from the form it opened, then the page heading, then the URL | `knowledge.ts` |
+| **"new invoice" matched "Create Issue"** (the word "new" alone) | A process must also match on its object (main term, a glossary term, or a non-verb title word) | `guide-core/intent.ts` |
+| No way to say "take me to Invoices" | Pages get `names` (labels of the links that lead to them, then the heading; none for record pages) and `openers` ("New …" buttons). `resolvePageNavigation` opens a named page. For a create question with no learned form, it opens the page and highlights **New**, saying honestly that the form's fields aren't learned yet | `knowledge.ts`, `fieldnav.ts`, `answer.ts`, extension `pointMessage` |
+
+**Alternatives considered:**
+- *Keep the session alive* (background pings): rejected for now. It works against the customer's own security setting, and we don't know what counts as activity for their logout timer.
+- *Merge knowledge versions server-side*: `--resume` gets the same result with one source of truth (the run files) and no merge rules.
+- *Rename elements at scan time* (change `accessibleName`): rejected. It would change element identity hashes and break the runtime's name-based matching; labels are derived at knowledge time instead.
+
+**Not solved (still open):**
+1. **Record pages** aren't reached when an app's lists open records by click, not by link href. This needs a probe that opens one row per list, which is safe (navigation only).
+2. **Claude's story suggestions** are produced when `ANTHROPIC_API_KEY` is set, but they stay in `story.json`. They don't reach the knowledge pack.
+
+**Verification:** typecheck clean; unit 155/155; e2e 19/19.
+
+---
+
+## 2026-11-04 — Application information moves to the database; the repository holds only the tool
+
+**Product owner:** "Any code/files related to the tenant that has tenant info don't push it. From now we will use the database to store any application information and only the code, logic stays here." The repository is the main base for all code: https://github.com/Surya-Apty-CS/Apty-Navigator (private).
+
+**What changed:**
+| Change | Where | How |
+|---|---|---|
+| Config schema moved to shared | `packages/shared/src/app-config.ts` (`DiscoveryConfig`, `Scenario`, `ContentBundle`, …); `apps/discovery/src/config.ts` re-exports | The database CLI validates configs too, without depending on the discovery app |
+| New table `app_configs` | `persistence/src/migrations/002_app_configs.sql`, `Store.appConfigs.get/set/list` | One validated JSON config per tenant and app (URL, login patterns, scope, scenarios, customer document content). `set` registers the application (origin, environment) and writes an audit entry; `applications.delete` removes the config too |
+| Database CLI | `pnpm db app-config list <tenant>` · `get <tenant> <app> [--out f.json]` · `set <tenant> --file f.json` | Configs are edited as local JSON files and stored back |
+| Discovery reads configs from the database | `apps/discovery/src/config-source.ts`; `discover`, `knowledge`, `app:login` take `--tenant <id> --app <appId>` | No `--app`: the built-in demo. The old named configs (`--config <name>`) are gone, with a message pointing to the new flags |
+| Extension hosts from the database | `apps/extension/build.ts`: `pnpm ext:build --tenant a,b` | The source manifest lists only localhost; the build adds the origins of those tenants' applications |
+| Demo content is invented | `apps/discovery/src/demo.content.ts`; demo CRM fields renamed (Handover Notes, Create Quote, stage Quote Ready) | Tests exercise every content type without any customer text |
+| Tenant files removed from the repository | config and content modules, a content test, runbook and use-case analysis, tenant scripts in `package.json` | Exported to the database first (their tenants), local copies in `tenant-data/` (git-ignored) |
+| Customer names removed from code comments, tests and docs | journal entries above rewritten in neutral terms | The full original journal is kept locally in `tenant-data/` |
+
+**Bug found on the way:** page names taken from link labels named a record page "Cancel" (the edit form's Cancel link points back to it). Record pages (`{id}` templates) now get no link-derived names, and action words (Cancel, Close, Save, Edit) are never page names.
+
+**Verification:** typecheck clean; unit 144/144 (tenant-specific tests removed, app-config store tests added); e2e 19/19 with the invented demo content; the database config equals the exported file; `pnpm ext:build --tenant …` adds the tenants' origins.

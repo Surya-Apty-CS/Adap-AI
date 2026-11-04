@@ -1,0 +1,12 @@
+node_modules/
+output/
+.DS_Store
+*.log
+.auth/
+output-compare/
+apps/extension/dist/
+.env
+.data/
+
+# Tenant / application information: stored in the database, local copies only
+tenant-data/

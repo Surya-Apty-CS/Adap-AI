@@ -1,0 +1,178 @@
+/** Guide core: intent → process, planning from any page, three-part answers (demo knowledge pack fixture). */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { KnowledgePack } from "@adap/shared";
+import { answerQuestion, matchIntent, planToPage, planWorkflow, plain } from "../src/index.js";
+
+const pack = KnowledgePack.parse(JSON.parse(readFileSync(new URL("./fixtures/demo-knowledge.json", import.meta.url), "utf8")));
+const O = pack.origin;
+const at = (path: string) => `${O}${path}`;
+const texts = (wf: { steps: { instruction: string }[] }) => wf.steps.map((s) => plain(s.instruction));
+
+describe("intent matching", () => {
+  it.each([
+    ["How do I create an opportunity?", "create-opportunity"],
+    ["how can i add a new deal", "create-opportunity"],
+    ["log a deal for Acme", "create-opportunity"],
+    ["How do I edit my opportunity", "edit-opportunity"],
+    ["update the stage of a deal", "edit-opportunity"],
+    ["change close date on opportunity", "edit-opportunity"],
+    ["How do I create an account?", "create-account"],
+    ["add a new customer", "create-account"],
+    ["edit an account", "edit-account"],
+    ["change the industry of a customer", "edit-account"],
+    ["create an opportunity for the Acme account", "create-opportunity"],
+  ])("%s → %s", (q, id) => expect(matchIntent(pack, q).best?.process.id).toBe(id));
+
+  it("treats 'what is …' as a definition question", () => {
+    const r = matchIntent(pack, "What is an opportunity?");
+    expect(r.kind).toBe("define");
+    expect(r.term?.term).toBe("Opportunity");
+    expect(r.alternatives.map((a) => a.process.id)).toEqual(expect.arrayContaining(["create-opportunity", "edit-opportunity"]));
+  });
+
+  it("offers the other process as an alternative for 'create/edit'", () => {
+    const r = matchIntent(pack, "how do I create/edit my opportunity");
+    expect(r.kind).toBe("process");
+    expect([r.best!.process.id, ...r.alternatives.map((a) => a.process.id)]).toEqual(expect.arrayContaining(["create-opportunity", "edit-opportunity"]));
+  });
+
+  it("returns none for unrelated questions", () => expect(matchIntent(pack, "where is the coffee machine").kind).toBe("none"));
+});
+
+describe("planning from wherever the user is", () => {
+  it("from Home: takes the quick-action link straight to the form", () => {
+    const wf = planWorkflow(pack, "create-opportunity", at("/"));
+    expect(texts(wf)[0]).toBe("Click New Opportunity.");
+    expect(wf.steps[0]!.completion).toEqual({ kind: "url", urlTemplate: "/opportunities/new" });
+    expect(texts(wf).at(-1)).toBe("Click Save.");
+  });
+
+  it("from Settings: uses the navigation bar", () => {
+    const wf = planWorkflow(pack, "edit-opportunity", at("/settings"));
+    expect(texts(wf).slice(0, 2)).toEqual(["Click Opportunities in the navigation bar.", "Open the opportunity you want to edit from the list."]);
+    expect(wf.steps[1]!.kind).toBe("choose-record");
+  });
+
+  it("already on the form: starts at the form, no navigation", () => {
+    const wf = planWorkflow(pack, "create-opportunity", at("/opportunities/new"));
+    expect(wf.steps.every((s) => s.source === "process")).toBe(true);
+    expect(wf.steps[0]!.id).toBe("create-opportunity-1");
+  });
+
+  it("already inside a record's edit page: skips the earlier steps", () => {
+    const wf = planWorkflow(pack, "edit-opportunity", at("/opportunities/101/edit"));
+    expect(texts(wf)).toEqual(["Choose a value for Stage.", "Click Save."]);
+    expect(wf.notes.join(" ")).toMatch(/partway/);
+  });
+
+  it("re-plans after progress: completed steps are not repeated", () => {
+    const wf = planWorkflow(pack, "create-opportunity", at("/opportunities/new"), ["create-opportunity-1", "create-opportunity-2"]);
+    expect(wf.steps[0]!.id).toBe("create-opportunity-3");
+  });
+
+  it("from another site: opens the app first", () => {
+    const wf = planWorkflow(pack, "create-opportunity", "https://example.com/somewhere");
+    expect(wf.steps[0]).toMatchObject({ kind: "goto", url: `${O}/opportunities/new` });
+  });
+
+  it("reports completion when nothing is left", () => {
+    const all = pack.processes.find((p) => p.id === "edit-opportunity")!.steps.map((s) => s.id);
+    expect(planWorkflow(pack, "edit-opportunity", at("/opportunities/101"), all).complete).toBe(true);
+  });
+});
+
+describe("three-part answer", () => {
+  it("explanation + steps from the current page + guide available", () => {
+    const a = answerQuestion(pack, "How do I create an opportunity?", at("/accounts"));
+    expect(a.matched?.processId).toBe("create-opportunity");
+    expect(a.explanation.text).toMatch(/^An opportunity is a potential sale/);
+    expect(a.steps[0]).toBe("You're on **Accounts · Demo CRM**.");
+    expect(a.steps.map(plain)).toContain("Enter Opportunity Name.");
+    expect(a.steps.map(plain)).toContain("Enter Description. (optional)");
+    expect(a.canGuide).toBe(true);
+  });
+
+  it("definition questions explain and suggest related tasks, without a guide", () => {
+    const a = answerQuestion(pack, "what is an opportunity?", at("/"));
+    expect(a.explanation.source).toBe("glossary");
+    expect(a.canGuide).toBe(false);
+    expect(a.alternatives.length).toBeGreaterThan(0);
+  });
+});
+
+describe("discovered use cases and take-me-there", () => {
+  it("answers with a use case discovered from the app, flagged as unverified", () => {
+    const a = answerQuestion(pack, "How do I add a contact?", at("/"));
+    expect(a.matched?.processId).toBe("discovered-create-contact");
+    expect(a.explanation.text).toMatch(/not yet verified/);
+    expect(a.steps.map(plain)).toEqual(expect.arrayContaining(["Click Contacts in the navigation bar.", "Click New Contact.", "Enter First Name.", "Enter Last Name.", "Click Save."]));
+  });
+
+  it("plans a route to a page and is complete on arrival", () => {
+    const wf = planToPage(pack, "/opportunities/{id}/edit", at("/settings"));
+    expect(wf.steps.map((s) => plain(s.instruction))).toEqual(["Click Opportunities in the navigation bar.", "Open a record from the list.", "Click Edit."]);
+    expect(planToPage(pack, "/opportunities/{id}/edit", at("/opportunities/101/edit")).complete).toBe(true);
+  });
+
+  it("a question naming one field opens its page directly (record ID from the current URL)", () => {
+    const a = answerQuestion(pack, "handover notes", at("/opportunities/101"));
+    expect(a.navigate).toMatchObject({ label: "Handover Notes", targetTemplate: "/opportunities/{id}/edit", url: `${O}/opportunities/101/edit`, path: ["Edit"] });
+    expect(a.navigate!.fromTitle).toMatch(/Acme renewal/);
+    expect(a.navigate!.tipId).toBe("handover-notes-renewal"); // the field has document guidance
+  });
+
+  it("no keyword needed: any phrasing that names the field works", () => {
+    for (const q of ["Where do I set the contact type?", "contact type", "I need to change Contact Type"]) {
+      const a = answerQuestion(pack, q, at("/settings"));
+      expect(a.navigate).toMatchObject({ label: "Contact Type", targetTemplate: "/accounts/new", url: `${O}/accounts/new`, path: ["Accounts (navigation bar)", "New Account"] });
+      expect(a.navigate!.alsoOn.length).toBe(1);
+    }
+  });
+
+  it("a record page without a record in context opens the list instead of guessing a record", () => {
+    const a = answerQuestion(pack, "handover notes", at("/settings"));
+    expect(a.navigate).toMatchObject({ url: null, fallbackUrl: `${O}/opportunities` });
+    expect(a.explanation.text).toMatch(/Open the record you want/);
+  });
+
+  it("already on the page: highlight only", () => {
+    const a = answerQuestion(pack, "handover notes", at("/opportunities/101/edit"));
+    expect(a.navigate!.url).toBe(at("/opportunities/101/edit"));
+    expect(a.explanation.text).toMatch(/on this page/);
+  });
+
+  it("does not jump for processes, checklists or ambiguous names", () => {
+    expect(answerQuestion(pack, "How do I create an opportunity?", at("/")).navigate).toBeUndefined();
+    expect(answerQuestion(pack, "deal handover checklist", at("/")).navigate).toBeUndefined();
+    expect(answerQuestion(pack, "which date do I fill in?", at("/")).navigate).toBeUndefined(); // Close Date vs other dates
+  });
+});
+
+
+describe("pages by name, and create questions without a learned form", () => {
+  // A list page discovery scanned but whose "New" form it hasn't opened yet.
+  const ref = { elementId: "el_newwidget", role: "button", name: "New", framePath: [], selectors: [{ strategy: "id" as const, value: "#new", shadowHostPath: [] }] };
+  const withWidgets = KnowledgePack.parse({
+    ...pack,
+    pages: [...pack.pages, { template: "/widgets/receipts", title: "App | Widgets", purpose: "", directPath: "/widgets/receipts", names: ["Widget Receipts"], openers: [{ label: "New", element: ref }] }],
+  });
+
+  it("a verb alone doesn't match a process ('new widget receipt' is not 'Create Contact')", () => {
+    expect(matchIntent(withWidgets, "new widget receipt").best).toBeNull();
+  });
+
+  it("create question: opens the page and points at its New button", () => {
+    const a = answerQuestion(withWidgets, "how do I create a widget receipt", at("/settings"));
+    expect(a.matched).toBeNull();
+    expect(a.navigate).toMatchObject({ label: "New", targetTemplate: "/widgets/receipts", targetTitle: "Widget Receipts", url: `${O}/widgets/receipts`, element: ref });
+    expect(a.navigate!.message).toMatch(/To create a \*\*widget receipt\*\*, click \*\*New\*\*/);
+    expect(a.navigate!.pageOnly).toBeUndefined();
+  });
+
+  it("naming a page opens it without highlighting a field", () => {
+    const a = answerQuestion(withWidgets, "take me to widget receipts", at("/settings"));
+    expect(a.navigate).toMatchObject({ label: "Widget Receipts", pageOnly: true, url: `${O}/widgets/receipts` });
+    expect(a.explanation.text).toBe("Opening **Widget Receipts**.");
+  });
+});

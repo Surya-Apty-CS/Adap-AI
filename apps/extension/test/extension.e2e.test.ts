@@ -1,0 +1,219 @@
+/**
+ * The real extension in real Chromium, guiding a "user" (Playwright) through the demo CRM.
+ * Discovery → knowledge pack → answer server → extension balloons → completion.
+ */
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type BrowserContext, type Page, type Worker } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type DemoServer, startDemoServer } from "@adap/demo-crm";
+import { demoConfig } from "@adap/discovery/demo-config";
+import { runPipeline } from "@adap/discovery/pipeline";
+import { type AnswerServer, startAnswerServer } from "@adap/server";
+import type { Answer } from "@adap/shared";
+import { buildExtension } from "../build.js";
+
+let demo: DemoServer, answers: AnswerServer, ctx: BrowserContext, sw: Worker;
+
+beforeAll(async () => {
+  demo = await startDemoServer(4340);
+  const { knowledge } = await runPipeline(demoConfig(demo.baseUrl), { ai: null });
+  const out = mkdtempSync(join(tmpdir(), "adap-k-"));
+  mkdirSync(join(out, knowledge.appId, "latest"), { recursive: true });
+  writeFileSync(join(out, knowledge.appId, "latest", "knowledge.json"), JSON.stringify(knowledge));
+  answers = await startAnswerServer({ port: 4501, outDir: out, ai: null });
+  const dist = await buildExtension();
+  ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "adap-profile-")), {
+    channel: "chromium", // full Chromium (headless shell can't load extensions)
+    headless: true,
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
+  });
+  sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker"));
+  await sw.evaluate((u: string) => chrome.storage.local.set({ serverUrl: u }), answers.url);
+}, 900_000);
+
+afterAll(async () => { await ctx?.close(); await answers?.close(); await demo?.close(); });
+
+async function openTab(path: string): Promise<{ page: Page; tabId: number }> {
+  await fetch(`${demo.baseUrl}/__reset`, { method: "POST" });
+  const page = await ctx.newPage();
+  await page.goto(`${demo.baseUrl}${path}`);
+  const tabId = await sw.evaluate(async (url: string) => (await chrome.tabs.query({})).find((t) => t.url === url)!.id!, page.url());
+  return { page, tabId };
+}
+/** The background's test hook (see background.ts). */
+type Hook = { start(id: number, p: string): Promise<unknown>; session(id: number): Promise<{ status: string; completed: string[] } | null>; ask(id: number, q: string): Promise<Answer>; showMe(id: number, label: string): Promise<boolean>; startToPage(id: number, t: string, l: string): Promise<unknown>; goToField(id: number, n: unknown): Promise<void> };
+const hook = () => (globalThis as unknown as { __adapTest: Hook }).__adapTest;
+const session = (tabId: number) => sw.evaluate((id: number) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.session(id), tabId);
+const start = (tabId: number, processId: string) =>
+  sw.evaluate(([id, p]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.start(id, p), [tabId, processId] as [number, string]);
+void hook;
+const balloon = (page: Page) => page.locator("[data-adap-instruction]");
+const expectBalloon = (page: Page, text: string) => expect.poll(() => balloon(page).innerText().catch(() => ""), { timeout: 15_000 }).toContain(text);
+
+describe("extension on the demo CRM", () => {
+  it("answers in three parts: explanation, steps from the current page, guide available", async () => {
+    const { page, tabId } = await openTab("/settings");
+    const a = await sw.evaluate((id: number) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, "How do I edit my opportunity?"), tabId);
+    expect(a.matched?.processId).toBe("edit-opportunity");
+    expect(a.explanation.text).toMatch(/opportunity is a potential sale/i);
+    expect(a.steps.join(" ")).toContain("Opportunities** in the navigation bar");
+    expect(a.canGuide).toBe(true);
+    await page.close();
+  });
+
+  it("guides an edit from Settings, re-planning across pages, until it is done", async () => {
+    const { page, tabId } = await openTab("/settings");
+    await start(tabId, "edit-opportunity");
+
+    await expectBalloon(page, "Opportunities in the navigation bar");
+    await page.getByRole("link", { name: "Opportunities", exact: true }).click();
+    await expectBalloon(page, "Open the opportunity you want to edit");
+    await page.getByRole("link", { name: "Acme renewal" }).click();
+    await expectBalloon(page, "Click the Edit link");
+    await page.getByRole("link", { name: "Edit", exact: true }).click();
+    await expectBalloon(page, "Choose a value for Stage");
+    await page.getByLabel("Stage").selectOption("Closed Won");
+    await expectBalloon(page, "Click Save");
+    await page.getByRole("button", { name: "Save" }).click();
+
+    await expect.poll(async () => (await session(tabId))?.status, { timeout: 15_000 }).toBe("complete");
+    expect(await page.getByText("was saved").isVisible()).toBe(true);
+    await expect.poll(() => balloon(page).count()).toBe(0);
+    await page.close();
+  });
+
+  it("guides a create from an account page: auto-skips the pre-filled Account, skips optional steps", async () => {
+    const { page, tabId } = await openTab("/accounts/1");
+    await start(tabId, "create-opportunity");
+
+    await expectBalloon(page, "Click New Opportunity");
+    await page.getByRole("link", { name: "New Opportunity" }).click();
+    await expectBalloon(page, "Enter Opportunity Name");
+    await page.getByLabel("Opportunity Name").fill("Guided deal");
+    await page.keyboard.press("Tab");
+    // Account was pre-selected by the link (?account=1): skipped without asking.
+    await expectBalloon(page, "Enter Close Date");
+    expect((await session(tabId))!.completed).toContain("create-opportunity-2");
+    await page.getByLabel("Close Date").fill("2026-12-31");
+    await page.keyboard.press("Tab");
+    await expectBalloon(page, "Choose a value for Stage");
+    await page.locator("crm-stage-picker select").selectOption("Proposal"); // inside a shadow root
+    for (const optional of ["Lead source", "Campaign", "Description"]) {
+      await expectBalloon(page, optional);
+      await page.locator("[data-adap-card] button[data-act=skip]").click();
+    }
+    await expectBalloon(page, "Click Save");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(async () => (await session(tabId))?.status, { timeout: 15_000 }).toBe("complete");
+    expect(await page.getByText('"Guided deal" was created').isVisible()).toBe(true);
+    await page.close();
+  });
+});
+
+describe("document-sourced guidance (demo content on demo fixture fields, no AI)", () => {
+  const card = (page: Page, id: string) => page.locator(`[id="${id}"]`);
+  /** Balloon text lives in the host's shadow root: read the inner card. */
+  const textOf = (page: Page, id: string) => card(page, id).locator("[data-adap-card]").innerText().catch(() => "");
+  const ask = (tabId: number, q: string) => sw.evaluate(([id, qq]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, qq), [tabId, q] as [number, string]);
+
+  it("answers a documented question with the tip and a Show me action", async () => {
+    const { page, tabId } = await openTab("/opportunities/101/edit");
+    const a = await ask(tabId, "What do I put in Handover Notes for a renewal?");
+    expect(a.docItems[0]).toMatchObject({ kind: "tip", id: "handover-notes-renewal", anchorLabel: "Handover Notes" });
+    expect(a.navigate).toMatchObject({ label: "Handover Notes", tipId: "handover-notes-renewal" }); // on this page: highlight
+    expect(await sw.evaluate(([id, l]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.showMe(id, l), [tabId, "Handover Notes"] as [number, string])).toBe(true);
+    await expect.poll(() => card(page, "adap-doc-show").locator("[data-adap-instruction]").innerText().catch(() => "")).toContain("Handover Notes");
+    await page.close();
+  });
+
+  it("Employee contact type disables Save until it's changed", async () => {
+    const { page } = await openTab("/accounts/1/edit");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await page.getByLabel("Contact Type").selectOption("Employee");
+    await expect.poll(() => save.isDisabled()).toBe(true);
+    await expect.poll(() => textOf(page, "adap-doc-rule-employee-contact-type")).toContain("Employee");
+    await page.getByLabel("Contact Type").selectOption("Billing");
+    await expect.poll(() => save.isDisabled()).toBe(false);
+    await expect.poll(() => card(page, "adap-doc-rule-employee-contact-type").count()).toBe(0);
+    await page.close();
+  });
+
+  it("Handover Notes: reminder before Create Quote, template appended, released when complete", async () => {
+    const { page } = await openTab("/opportunities/101/edit");
+    const notes = page.getByLabel("Handover Notes");
+    const status = page.locator("#quote-status");
+    const reminder = card(page, "adap-doc-rem-handover-notes-renewal:before-create-quote");
+
+    // Not a renewal: no reminder, the click goes through.
+    await page.getByRole("button", { name: "Create Quote" }).click();
+    await expect.poll(() => status.innerText()).toBe("Quote created.");
+
+    await page.reload();
+    await page.getByLabel("Sales Type").selectOption("Renewal");
+    await page.getByRole("button", { name: "Create Quote" }).click();
+    await expect.poll(() => textOf(page, "adap-doc-rem-handover-notes-renewal:before-create-quote")).toContain("Before creating the quote");
+    expect(await status.innerText()).toBe(""); // the click was paused
+
+    await reminder.getByRole("button", { name: "Go to Handover Notes" }).click();
+    const tip = card(page, "adap-doc-tip-handover-notes-renewal");
+    await tip.getByRole("button", { name: "Insert template" }).click();
+    const v = await notes.inputValue();
+    expect(v.startsWith("Customer prefers email contact.\n1. Current scope:")).toBe(true); // existing note kept
+
+    // A bare template is not complete: still reminded.
+    await page.getByRole("button", { name: "Create Quote" }).click();
+    await expect.poll(() => reminder.count()).toBe(1);
+    expect(await status.innerText()).toBe("");
+    await reminder.getByRole("button", { name: "Continue anyway" }).click(); // non-restrictive
+    await expect.poll(() => status.innerText()).toBe("Quote created.");
+
+    // Answered notes: no reminder.
+    await page.reload();
+    await page.getByLabel("Sales Type").selectOption("Renewal");
+    await notes.fill("Customer prefers email contact.\n1. Current scope: weekly service\n2. Contract term (months): 24\n3. Pricing change (Yes/No): No\n4. Decision maker: J. Smith\n5. Open risks: none");
+    await page.getByRole("button", { name: "Create Quote" }).click();
+    await expect.poll(() => status.innerText()).toBe("Quote created.");
+    await page.close();
+  });
+
+  it("Handover Notes: second reminder when the stage reaches Quote Ready", async () => {
+    const { page } = await openTab("/opportunities/101/edit");
+    await page.getByLabel("Sales Type").selectOption("Renewal");
+    await page.getByLabel("Stage").selectOption("Quote Ready");
+    await expect.poll(() => textOf(page, "adap-doc-rem-handover-notes-renewal:at-quote-ready")).toContain("Quote Ready");
+    await page.close();
+  });
+});
+
+describe("direct navigation to a named field (no step-by-step guide)", () => {
+  const go = async (tabId: number, q: string) => {
+    const a = await sw.evaluate(([id, qq]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, qq), [tabId, q] as [number, string]);
+    await sw.evaluate(([id, n]: [number, unknown]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToField(id, n), [tabId, a.navigate] as [number, unknown]);
+    return a;
+  };
+  const pointText = (page: Page) => page.locator('[id="adap-doc-point"] [data-adap-card]').innerText().catch(() => "");
+
+  it("opens the field's page in the same tab and explains the path from the previous page", async () => {
+    const { page, tabId } = await openTab("/settings");
+    await go(tabId, "Where do I set the contact type?");
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/accounts/new`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("You're on New Account");
+    const t = await pointText(page);
+    expect(t).toContain("Here is Contact Type");
+    expect(t).toContain("Path from Settings: Settings → Accounts (navigation bar) → New Account");
+    expect((await session(tabId))).toBeNull(); // no step-by-step guide was started
+    await page.close();
+  });
+
+  it("uses the record you're on for record pages, and offers the field's guidance", async () => {
+    const { page, tabId } = await openTab("/opportunities/101");
+    await go(tabId, "handover notes");
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await page.locator('[id="adap-doc-point"]').getByRole("button", { name: "Show guidance" }).click();
+    await expect.poll(() => page.locator('[id="adap-doc-tip-handover-notes-renewal"] [data-adap-card]').innerText().catch(() => "")).toContain("1. Current scope");
+    await page.close();
+  });
+});

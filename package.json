@@ -1,0 +1,29 @@
+{
+  "name": "adap-ai",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "scripts": {
+    "demo": "tsx --env-file-if-exists=.env fixtures/demo-crm/server.ts",
+    "discover": "tsx --env-file-if-exists=.env apps/discovery/src/cli/discover.ts",
+    "viewer": "tsx --env-file-if-exists=.env apps/discovery/src/cli/view.ts",
+    "test": "vitest run --project unit",
+    "test:e2e": "vitest run --project e2e",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "knowledge": "tsx --env-file-if-exists=.env apps/discovery/src/cli/knowledge.ts",
+    "server": "tsx --env-file-if-exists=.env apps/server/src/server.ts",
+    "ext:build": "tsx --env-file-if-exists=.env apps/extension/build.ts",
+    "db": "tsx --env-file-if-exists=.env apps/server/src/cli/db.ts",
+    "app:login": "tsx --env-file-if-exists=.env apps/discovery/src/cli/login.ts"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.43",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.5",
+    "esbuild": "^0.28.2",
+    "jsdom": "^30.1.3",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

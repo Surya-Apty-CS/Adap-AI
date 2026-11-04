@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Discovery Viewer</title>
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--fg:#1c2230;--muted:#5d6678;--line:#dde2ea;--accent:#2a50c8;--ok:#1f7a45;--warn:#9a6200;--bad:#b42318;--chip:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1a1e26;--fg:#e4e8ef;--muted:#9aa3b2;--line:#2c323d;--accent:#7f9cff;--ok:#5ccf8c;--warn:#f0b54a;--bad:#ff7b6e;--chip:#252b35}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}h1{font-size:17px;margin:0}
+header p{margin:2px 0 0;color:var(--muted)}
+nav{display:flex;gap:4px;flex-wrap:wrap;padding:8px 20px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0}
+nav button{border:0;background:none;color:var(--muted);padding:6px 10px;border-radius:6px;font:inherit;cursor:pointer}
+nav button[aria-selected=true]{background:var(--chip);color:var(--fg);font-weight:600}
+main{padding:16px 20px;max-width:1200px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 12px}
+.card h3{margin:0 0 6px;font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}code{font:12px ui-monospace,Menlo,monospace;word-break:break-all}
+.chip{display:inline-block;padding:0 7px;border-radius:10px;background:var(--chip);font-size:12px;margin:1px 2px 1px 0;white-space:nowrap}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}.stat b{display:block;font-size:22px}
+details summary{cursor:pointer}.scroll{overflow-x:auto}
+select,input{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+ul{margin:4px 0;padding-left:18px}
+</style>
+</head>
+<body>
+<header><h1>Discovery Viewer</h1><p id="sub">Loading latest run…</p></header>
+<nav role="tablist" id="tabs"></nav>
+<main id="out"></main>
+<script src="/viewer.js"></script>
+</body>
+</html>

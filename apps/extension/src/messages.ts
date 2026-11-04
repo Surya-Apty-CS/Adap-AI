@@ -1,0 +1,50 @@
+/** Message contracts between side panel, background service worker and content scripts. */
+import type { Answer, AppContent, Workflow, WorkflowStep } from "@adap/shared";
+
+export type ToBackground =
+  | { type: "ask"; tabId: number; question: string }
+  | { type: "guide:start"; tabId: number; processId: string; showLabel?: string }
+  | { type: "guide:stop"; tabId?: number }
+  | { type: "guide:state"; tabId: number }
+  | { type: "guide:goto"; tabId: number }
+  | { type: "guide:skip"; tabId?: number; stepId: string }
+  | { type: "guide:replan"; tabId: number }
+  // from content scripts (tab comes from sender)
+  | { type: "guide:step-done"; stepId: string; how: string }
+  | { type: "guide:not-found"; stepId: string }
+  // document-sourced content
+  | { type: "content:get" } // from content scripts: tips/rules/checklists for this tab's app
+  | { type: "content:for-tab"; tabId: number }
+  | { type: "docs:show"; tabId: number; anchorLabel: string }
+  | { type: "docs:tip"; tabId: number; tipId: string }
+  | { type: "nav:go"; tabId: number; navigate: NonNullable<Answer["navigate"]> };
+
+export type ToContent =
+  | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string }
+  | { type: "guide:hide" }
+  | { type: "docs:show"; anchorLabel: string }
+  | { type: "docs:tip"; tipId: string }
+  /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */
+  | { type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] } };
+
+export type ContentResult = AppContent | null;
+
+export interface GuideSession {
+  tabId: number;
+  processId: string;
+  title: string;
+  workflow: Workflow;
+  index: number;
+  completed: string[];
+  status: "running" | "complete" | "stopped";
+  message?: string;
+  /** Page template the user was on before the latest navigation. */
+  lastTemplate?: string | null;
+  /** The last process step and where it should land, to recognise completion after its click. */
+  finalStep?: { id: string; pageTemplate: string; urlTemplate?: string };
+  /** "Take me there": highlight this field when the destination page is reached. */
+  showLabel?: string;
+}
+
+export type FromBackground = { type: "guide:update"; session: GuideSession | null; tabId: number };
+export type AskResult = { ok: true; answer: Answer } | { ok: false; error: string };

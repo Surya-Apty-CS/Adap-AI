@@ -1,0 +1,157 @@
+/**
+ * Content script (every frame, including cross-origin iframes). For each "show step" message:
+ *   1. Am I the frame this step lives in?  2. Find the element with the stored selectors.
+ *   3. Already filled? → auto-skip.        4. Show the balloon.  5. Detect completion → tell background.
+ */
+import { resolveOne, walkDeep } from "@adap/dom-engine";
+import type { WorkflowStep } from "@adap/shared";
+import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
+import type { ToBackground, ToContent } from "./messages.js";
+import { Balloon } from "./overlay.js";
+import { handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
+
+let balloon: Balloon | null = null;
+let cleanup: (() => void) | null = null;
+let showToken = 0;
+
+const send = (m: ToBackground) => void chrome.runtime.sendMessage(m).catch(() => {});
+
+function clear(): void {
+  cleanup?.();
+  cleanup = null;
+  balloon?.destroy();
+  balloon = null;
+}
+
+function frameMatches(step: WorkflowStep): boolean {
+  const path = step.element?.framePath ?? [];
+  if (path.length === 0) return window.top === window;
+  const hop = path.at(-1)!;
+  try { return location.origin + toUrlTemplate(location.href).template === hop.urlTemplate; } catch { return false; }
+}
+
+const visible = (el: Element) => {
+  const h = el as HTMLElement;
+  if (typeof h.checkVisibility === "function" && !h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+};
+
+/** Try the stored selectors in rank order (spec semantics). */
+function findElement(step: WorkflowStep): Element | null {
+  for (const sel of step.element?.selectors ?? []) {
+    let el = resolveOne(document, sel);
+    // Synthetic shadow (some Salesforce components) is flat DOM in the extension's isolated world:
+    // retry without the shadow-host chain.
+    if (!el && sel.shadowHostPath.length && sel.strategy !== "role-name") el = resolveOne(document, { ...sel, shadowHostPath: [] });
+    if (el && visible(el)) return el;
+  }
+  return null;
+}
+
+/** choose-record: highlight the list that contains links to records of this kind. */
+function findRecordList(step: WorkflowStep): Element | null {
+  const want = step.recordLinkTemplate;
+  if (!want) return null;
+  const links: Element[] = [];
+  walkDeep(document, (el) => {
+    if (el.localName !== "a") return;
+    const href = el.getAttribute("href");
+    if (!href) return;
+    try { if (toUrlTemplate(new URL(href, location.href).href).template === want && visible(el)) links.push(el); } catch { /* ignore */ }
+  });
+  if (!links.length) return null;
+  return links[0]!.closest("table, [role=grid], [role=table], ul, ol") ?? links[0]!;
+}
+
+function valueOf(el: Element): string {
+  if (el instanceof HTMLInputElement) return el.type === "checkbox" || el.type === "radio" ? String(el.checked) : el.value;
+  if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
+  return (el.textContent ?? "").trim(); // custom comboboxes show the chosen value as text
+}
+function isFilled(el: Element): boolean {
+  if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) return el.checked;
+  if (el instanceof HTMLSelectElement) return el.value !== "";
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value.trim() !== "";
+  return false; // can't tell for custom widgets
+}
+function deepActive(): Element | null {
+  let a: Element | null = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+}
+
+/** Completion detection. Returns a cleanup function. */
+function watch(step: WorkflowStep, el: Element | null, done: (how: string) => void): () => void {
+  const offs: (() => void)[] = [];
+  if (!el) return () => {};
+  if (step.action === "click" || step.kind === "choose-record") {
+    const h = () => done("clicked");
+    el.addEventListener("click", h, { capture: true });
+    offs.push(() => el.removeEventListener("click", h, { capture: true }));
+  } else {
+    const initial = valueOf(el);
+    // Native controls fire "change" when the user commits a value (blur for text, immediately for
+    // selects, checkboxes and complete dates); never mid-typing.
+    if (el instanceof HTMLSelectElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      const h = () => { const v = valueOf(el); if (v !== initial && v.trim() !== "") done("changed"); };
+      el.addEventListener("change", h);
+      offs.push(() => el.removeEventListener("change", h));
+    }
+    // Text inputs, lookups and custom comboboxes: done once the value changed and the user moved on.
+    const t = setInterval(() => {
+      const v = valueOf(el);
+      const moved = deepActive() !== el && el.getAttribute("aria-expanded") !== "true";
+      if (v !== initial && v.trim() !== "" && moved) done("value");
+      if (!el.isConnected && valueOf(el) !== initial) done("replaced");
+    }, 400);
+    offs.push(() => clearInterval(t));
+  }
+  return () => offs.forEach((f) => f());
+}
+
+async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<void> {
+  clear();
+  const token = ++showToken;
+  const { step } = msg;
+  if (step.kind === "goto") return;
+  const isRecord = step.kind === "choose-record";
+  if (isRecord ? window.top !== window : !frameMatches(step)) return;
+
+  // Elements can render late (SPA, modals): poll for up to 8 s.
+  let el: Element | null = null;
+  for (let i = 0; i < 27 && token === showToken; i++) {
+    el = isRecord ? findRecordList(step) : findElement(step);
+    if (el) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (token !== showToken) return;
+  if (el && !isRecord && step.skipIfFilled && isFilled(el)) return send({ type: "guide:step-done", stepId: step.id, how: "already-filled" });
+  if (!el) send({ type: "guide:not-found", stepId: step.id });
+
+  let finished = false;
+  const done = (how: string) => { if (finished) return; finished = true; send({ type: "guide:step-done", stepId: step.id, how }); };
+  balloon = new Balloon({
+    done: () => done("manual"),
+    skip: () => { finished = true; send({ type: "guide:skip", stepId: step.id }); },
+    stop: () => { send({ type: "guide:stop" }); clear(); },
+  });
+  balloon.show(el, {
+    stepId: step.id, title: msg.title, index: msg.index, total: msg.total, instruction: step.instruction,
+    ...(step.detail ? { detail: step.detail } : {}), required: step.required, anchored: !!el,
+  });
+  cleanup = watch(step, el, done);
+}
+
+chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => {
+  if (msg.type === "guide:show") void onShow(msg);
+  else if (msg.type === "guide:hide") { showToken++; clear(); }
+  else if (msg.type === "docs:point") void pointAt(msg);
+  else if (msg.type === "docs:show" || msg.type === "docs:tip") {
+    // Only the frame that finds the field answers; the others stay silent.
+    if (handleDocMessage(msg)) sendResponse({ found: true });
+  }
+});
+
+// Document-sourced guidance (validation rules, field tips) for this app, on every page.
+void startDocGuides();

@@ -1,0 +1,343 @@
+/**
+ * Interaction observation. Two sources of interactions:
+ *  1. Safe probes: tabs, disclosures, toggles and in-page links that the risk classifier
+ *     marks "safe". Run automatically, never anything that could change data.
+ *  2. Approved scenarios from the config: may fill forms and click Save, but ONLY if
+ *     approved AND the environment is demo/sandbox.
+ * Every attempt (including refusals) becomes a UserInteraction + InteractionObservation.
+ */
+import type { Page as PwPage } from "playwright";
+import type { Expectation, InteractionObservation, Risk, UIElement, UserInteraction } from "@adap/shared";
+import { targetFor, scanAllFrames, scanOptionsOf, settle, type FrameScan } from "./browser.js";
+import type { Scenario } from "./config.js";
+import { priorityTerms, resolveLinkTargets } from "./discover.js";
+import { classifyRisk, isFormOpener } from "./risk.js";
+import { observed, type RunState, SessionExpiredError } from "./state.js";
+import { sanitizedUrl, toUrlTemplate } from "./url-template.js";
+import { appDateFormat, resolveValue } from "./values.js";
+
+type Log = (s: string) => void;
+
+interface Snapshot { pageId: string; url: string; urlTemplate: string; title: string; ids: string[]; visible: Set<string>; scans: FrameScan[] }
+
+async function snapshot(state: RunState, page: PwPage, obsIdForNewElements: string): Promise<Snapshot> {
+  await settle(page, state.config.busySelectors);
+  // Single-page apps often redirect to their login page from script after load: never scan or click a login page.
+  if (state.isLoginUrl(page.url())) { state.sessionExpired = true; throw new SessionExpiredError(page.url()); }
+  const { page: pg } = state.pageFor(page.url(), "observed-navigation");
+  const scans = await scanAllFrames(page, scanOptionsOf(state.config));
+  const { ids, visible } = state.register(pg.id, scans, observed([obsIdForNewElements], "first seen during an interaction"));
+  return { pageId: pg.id, url: sanitizedUrl(page.url()), urlTemplate: pg.urlTemplate, title: await page.title(), ids, visible, scans };
+}
+
+const uiState = (s: Snapshot) => ({ pageId: s.pageId, url: s.url, urlTemplate: s.urlTemplate, title: s.title, visibleElementCount: s.visible.size });
+
+export function policy(env: string, risk: Risk, source: UserInteraction["source"], approved: boolean, owned?: { required: boolean; opened: boolean; prefix: string }): { run: boolean; decision: UserInteraction["decision"]; reason: string } {
+  const controlled = env === "demo" || env === "sandbox";
+  if (risk === "safe") return { run: true, decision: "executed", reason: "Classified safe (navigation or UI-only toggle)." };
+  if (source === "safe-probe") return { run: false, decision: "skipped-not-approved", reason: `Risk '${risk}': automatic probes only run safe actions.` };
+  if (!approved) return { run: false, decision: "skipped-not-approved", reason: `Risk '${risk}': scenario is not approved.` };
+  if (!controlled) return { run: false, decision: "skipped-environment", reason: `Risk '${risk}': only allowed in demo/sandbox environments.` };
+  if (risk === "destructive" || risk === "external") {
+    if (env === "demo") return { run: true, decision: "executed", reason: `Risk '${risk}': approved and running against resettable demo data.` };
+    // Sandbox: only on records this scenario itself opened by our test-data name prefix.
+    if (risk === "destructive" && owned?.required && owned.opened)
+      return { run: true, decision: "executed", reason: `Destructive action on a record named "${owned.prefix}…" that this scenario opened (owned test data).` };
+    return { run: false, decision: "skipped-environment", reason: owned?.required
+      ? `Risk '${risk}': no "${owned.prefix}…" record was opened earlier in this scenario, so this could affect someone else's data.`
+      : `Risk '${risk}': in a sandbox only for scenarios marked ownedRecordsOnly that act on "${owned?.prefix ?? "Adap Test"}…" records.` };
+  }
+  return { run: true, decision: "executed", reason: `Risk '${risk}': approved scenario in ${env} environment.` };
+}
+
+function findByQuery(state: RunState, pageId: string, ids: string[], q: { role: string; name: string; match?: "exact" | "prefix" }): UIElement | undefined {
+  const want = q.name.trim().toLowerCase();
+  const hit = (n: string) => (q.match === "prefix" ? n.toLowerCase().startsWith(want) : n.toLowerCase() === want);
+  const cands = ids.map((id) => state.elements.get(id)!).filter((e) => e.pageId === pageId && e.role === q.role && hit(e.accessibleName));
+  return cands.find((e) => e.state.visible) ?? cands[0];
+}
+
+const acceptedTemplates = (e: Expectation) => [...(e.urlTemplate ? [e.urlTemplate] : []), ...(e.urlTemplateAnyOf ?? [])];
+
+async function verify(page: PwPage, exp: Expectation | undefined, after: Snapshot, alerts: string[], state: RunState): Promise<{ outcome: InteractionObservation["outcome"]; detail: string }> {
+  if (!exp) return { outcome: "no-expectation", detail: "No expectation declared; result recorded but not verified." };
+  const fails: string[] = [];
+  const passes: string[] = [];
+  const accepted = acceptedTemplates(exp);
+  if (accepted.length) {
+    const ok = accepted.includes(after.urlTemplate);
+    (ok ? passes : fails).push(`URL template ${after.urlTemplate} ${ok ? "∈" : "∉"} {${accepted.join(", ")}}`);
+  }
+  if (exp.textVisible) {
+    const ok = await page.getByText(exp.textVisible).first().isVisible().catch(() => false);
+    (ok ? passes : fails).push(`text "${exp.textVisible}" ${ok ? "visible" : "not visible"}`);
+  }
+  if (exp.elementVisible) {
+    const el = findByQuery(state, after.pageId, after.ids, exp.elementVisible);
+    const ok = !!el && after.visible.has(el.id);
+    (ok ? passes : fails).push(`${exp.elementVisible.role} "${exp.elementVisible.name}" ${ok ? "visible" : "not visible"}`);
+  }
+  if (exp.validationMessageIncludes) {
+    const ok = alerts.some((a) => a.includes(exp.validationMessageIncludes!));
+    (ok ? passes : fails).push(`validation message containing "${exp.validationMessageIncludes}" ${ok ? "shown" : "not shown"}`);
+  }
+  return fails.length ? { outcome: "expectation-failed", detail: `Failed: ${fails.join("; ")}. Passed: ${passes.join("; ") || "none"}.` }
+    : { outcome: "expectation-met", detail: passes.join("; ") };
+}
+
+/** Perform one interaction on the current page and record everything about it. */
+async function act(
+  state: RunState, page: PwPage, log: Log,
+  spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix" }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string } },
+  index: number,
+): Promise<InteractionObservation> {
+  // One observation ID per interaction; elements first seen in either snapshot cite it.
+  const obsId = state.newObservationId();
+  const record = (o: Omit<InteractionObservation, "id" | "kind" | "at">) => {
+    const full: InteractionObservation = { id: obsId, kind: "interaction", at: new Date().toISOString(), ...o };
+    state.observations.push(full);
+    return full;
+  };
+  let before = await snapshot(state, page, obsId);
+  let el = spec.elementId ? state.elements.get(spec.elementId) : spec.query ? findByQuery(state, before.pageId, before.ids, spec.query) : undefined;
+  if (!el && spec.query && spec.source === "approved-scenario") {
+    // SPAs can show stale cached lists (Salesforce "Recent" missed a record created moments earlier): reload once.
+    await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    before = await snapshot(state, page, obsId);
+    el = findByQuery(state, before.pageId, before.ids, spec.query);
+  }
+  const risk: Risk = el ? classifyRisk(el) : "mutating";
+  const decision = el ? policy(state.config.environment, risk, spec.source, spec.approved, spec.owned)
+    : { run: false, decision: "skipped-target-not-found" as const, reason: `No element with role '${spec.query?.role}' and name '${spec.query?.name}' on ${before.urlTemplate}.` };
+  const interaction: UserInteraction = {
+    id: `int_${spec.scenarioId ?? "probe"}-${index}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
+    ...(spec.scenarioId ? { scenarioId: spec.scenarioId } : {}),
+    source: spec.source, pageId: before.pageId, targetElementId: el?.id ?? null,
+    ...(spec.query ? { targetQuery: { ...spec.query, match: spec.query.match ?? "exact" } } : {}),
+    action: spec.action,
+    ...(spec.value != null ? { inputSample: el?.sensitive ? "[redacted]" : spec.value } : {}),
+    risk, decision: decision.decision, decisionReason: decision.reason,
+    ...(spec.expect ? { expectation: spec.expect } : {}),
+  };
+  state.interactions.push(interaction);
+
+  const notRun = (outcomeDetail: string) => record({
+    interactionId: interaction.id, before: uiState(before), after: null, urlChanged: false, navigatedToPageId: null,
+    newlyVisibleElementIds: [], newlyHiddenElementIds: [], validationMessages: [], outcome: "not-executed", outcomeDetail,
+  });
+  if (!decision.run || !el) {
+    log(`    ⏸  ${spec.action} ${el ? `"${el.accessibleName}"` : JSON.stringify(spec.query)}: ${decision.reason}`);
+    return notRun(decision.reason);
+  }
+  if (el.context.inClosedShadowRoot) {
+    interaction.decision = "skipped-target-not-found";
+    interaction.decisionReason = "Element is inside a closed shadow root: Playwright locators cannot reach it (the extension will, via chrome.dom).";
+    log(`    ⏸  ${spec.action} "${el.accessibleName}": closed shadow root`);
+    return notRun(interaction.decisionReason);
+  }
+  const loc = await targetFor(page, el, [...state.selectors.values()]);
+  if (!loc) {
+    interaction.decision = "skipped-target-not-found";
+    interaction.decisionReason = "No unique, validated selector for this element.";
+    return notRun(interaction.decisionReason);
+  }
+
+  const urlBefore = page.url();
+  const timeout = state.config.actionTimeoutMs;
+  const value = spec.value ?? "";
+  try {
+    const t = loc.target;
+    if (spec.action === "click") await t.click({ timeout });
+    else if (spec.action === "fill") await t.fill(value, { timeout });
+    else if (spec.action === "select") await t.selectOption({ label: value }, { timeout });
+    else if (spec.action === "check") await t.check({ timeout });
+    else if (spec.action === "choose") {
+      // Custom combobox: open it, then pick the option by its visible text.
+      await t.click({ timeout });
+      await pickOption(page, value, timeout);
+    } else if (spec.action === "lookup") {
+      // Search field. Salesforce lookups only search on focus + real keystrokes (fill() alone shows
+      // no suggestions; verified against a real org 2026-10-27), so click, clear, then type.
+      await t.click({ timeout });
+      await t.fill("", { timeout });
+      await t.typeSlowly(value, 40);
+      await pickOption(page, value, timeout);
+    }
+    const want = spec.expect ? acceptedTemplates(spec.expect) : [];
+    if (want.length) {
+      await page.waitForURL((u) => want.includes(toUrlTemplate(u.href, state.config.templateRules).template), { timeout }).catch(() => {});
+    }
+  } catch (e) {
+    const detail = `Action failed: ${(e as Error).message.split("\n")[0]}`;
+    log(`    ✗  ${spec.action} "${el.accessibleName}": ${detail}`);
+    return record({
+      interactionId: interaction.id, before: uiState(before), after: null, urlChanged: false, navigatedToPageId: null,
+      newlyVisibleElementIds: [], newlyHiddenElementIds: [], validationMessages: [], outcome: "error", outcomeDetail: detail,
+    });
+  }
+
+  const after = await snapshot(state, page, obsId);
+  const urlChanged = page.url() !== urlBefore;
+  const samePage = after.pageId === before.pageId;
+  const alerts = [...new Set(after.scans.flatMap((s) => s.scan.alerts))];
+  const status = [...new Set(after.scans.flatMap((s) => s.scan.statusMessages))];
+  const { outcome, detail } = await verify(page, spec.expect, after, alerts, state);
+  const obs: InteractionObservation = {
+    id: obsId, kind: "interaction", at: new Date().toISOString(), interactionId: interaction.id,
+    before: uiState(before), after: uiState(after), urlChanged, navigatedToPageId: samePage ? null : after.pageId,
+    // Element diff only makes sense on the same page; after navigation everything is "new".
+    newlyVisibleElementIds: samePage ? [...after.visible].filter((id) => !before.visible.has(id)) : [],
+    newlyHiddenElementIds: samePage ? [...before.visible].filter((id) => !after.visible.has(id)) : [],
+    validationMessages: alerts,
+    outcome,
+    outcomeDetail: detail + (status.length ? ` Status messages: ${status.map((s) => `"${s}"`).join(", ")}.` : ""),
+  };
+  state.observations.push(obs);
+  if (!samePage) {
+    const from = state.pages.get(before.pageId)!;
+    if (!from.outgoingLinks.some((l) => l.kind === "observed-navigation" && l.viaElementId === el.id && l.toPageId === after.pageId)) {
+      from.outgoingLinks.push({ fromPageId: from.id, toPageId: after.pageId, toUrlTemplate: after.urlTemplate, viaElementId: el.id, kind: "observed-navigation",
+        evidence: { provenance: "browser-observed", status: "verified", confidence: "high", observationIds: [obsId], note: "navigation executed and observed" } });
+    }
+  }
+  const mark = outcome === "expectation-failed" ? "✗" : "✓";
+  log(`    ${mark}  ${spec.action} "${el.accessibleName}" → ${after.urlTemplate}${alerts.length ? ` [alerts: ${alerts.length}]` : ""} (${outcome})`);
+  return obs;
+}
+
+/**
+ * Pick a visible role=option by text. Preference: exact text, then "starts with", then "contains".
+ * Helper rows such as 'Search "x"', 'Show more results', 'Add New Account' also contain the typed
+ * text, so they are never chosen (the first Salesforce attempt would have clicked "Show more results").
+ */
+const HELPER_OPTION = /^(search|show more|show all|add new|new\s)/i;
+async function pickOption(page: PwPage, value: string, timeout: number): Promise<void> {
+  const want = value.trim().toLowerCase();
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const opts = page.getByRole("option");
+    const texts = (await opts.allInnerTexts().catch(() => [] as string[])).map((t) => t.replace(/\s+/g, " ").trim());
+    const lower = texts.map((t) => t.toLowerCase());
+    const ok = (i: number) => !HELPER_OPTION.test(texts[i]!);
+    let i = lower.findIndex((t, k) => t === want && ok(k));
+    if (i < 0) i = lower.findIndex((t, k) => t.startsWith(want + " ") && ok(k));
+    if (i < 0) i = lower.findIndex((t, k) => t.includes(want) && ok(k));
+    if (i >= 0) { await opts.nth(i).click({ timeout }); return; }
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`No option matching "${value}" appeared within ${timeout} ms.`);
+}
+
+/**
+ * Safe probes across the scanned pages, in one app-wide order: "New …" form openers first (they reveal
+ * use cases), pages the documents talk about before others; then other safe elements. Links to pages the
+ * crawl already scanned are skipped (they add nothing). Elements a previous run (--resume) already
+ * probed are skipped too, so each run continues where the last one stopped.
+ */
+export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Promise<void> {
+  const pages = [...state.pages.values()].filter((p) => p.discoveredVia !== "observed-navigation" && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href));
+  const appOrigin = new URL(state.config.baseUrl).origin;
+  const known = new Set(pages.flatMap((p) => [p.urlTemplate, ...p.aliases]));
+  const templateOf = (href?: string) => { try { const u = new URL(href ?? ""); return u.origin === appOrigin ? toUrlTemplate(u.href, state.config.templateRules).template : null; } catch { return null; } };
+  const terms = priorityTerms(state.config);
+  const pagePriority = (p: (typeof pages)[number]) => terms.filter((t) => `${p.urlTemplate.replace(/[\/_-]+/g, " ")} ${p.title} ${p.headings.join(" ")}`.toLowerCase().includes(t)).length;
+  const tried = new Set(state.interactions.filter((i) => i.source === "safe-probe" && i.targetElementId).map((i) => i.targetElementId!));
+  let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_probe-(\d+)$/.exec(i.id)?.[1] ?? 0)));
+
+  // Refusals are recorded without opening anything: the element and its risk are already known.
+  for (const pg of pages) {
+    for (const id of pg.elementIds) {
+      const el = state.elements.get(id)!;
+      if (tried.has(id) || !["mutating", "destructive", "external"].includes(classifyRisk(el))) continue;
+      recordRefusal(state, pg, el, ++n);
+      tried.add(id);
+    }
+  }
+
+  type Cand = { pg: (typeof pages)[number]; el: UIElement; opener: boolean; prio: number };
+  const cands: Cand[] = [];
+  for (const pg of pages) {
+    const prio = pagePriority(pg);
+    const els = pg.elementIds.map((id) => state.elements.get(id)!).filter((e) =>
+      e.state.enabled && e.state.visible && e.framePath.length === 0 && !e.context.landmark?.startsWith("navigation") &&
+      classifyRisk(e) === "safe" && !tried.has(e.id) &&
+      // Links: only in-app ones to pages the crawl hasn't scanned.
+      (e.role !== "link" || (!!templateOf(e.href) && !known.has(templateOf(e.href)!))));
+    const done = state.interactions.filter((i) => i.source === "safe-probe" && i.pageId === pg.id && i.decision === "executed").length;
+    els.sort((a, b) => Number(isFormOpener(b.accessibleName)) - Number(isFormOpener(a.accessibleName)));
+    for (const el of els.slice(0, Math.max(0, state.config.maxSafeProbesPerPage - done))) cands.push({ pg, el, opener: isFormOpener(el.accessibleName), prio });
+  }
+  cands.sort((a, b) => Number(b.opener) - Number(a.opener) || b.prio - a.prio);
+  log(`  ${cands.length} probe(s) to run (${cands.filter((c) => c.opener).length} "New …" form openers first)`);
+
+  for (const { pg, el } of cands) {
+    const url = new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      log(`  probe ${pg.urlTemplate} → "${el.accessibleName}"`);
+      await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: el.id }, ++n);
+    } catch (e) {
+      if (e instanceof SessionExpiredError || state.sessionExpired) {
+        log(`    ✗ session expired during probes: stopping and keeping what was collected. Log in again and run with --resume to continue.`);
+        break;
+      }
+      log(`    ✗  probe on "${el.accessibleName}" failed, continuing: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
+  resolveLinkTargets(state);
+}
+
+/** A risky element the probes deliberately did not click, so the story can list what was NOT tried. */
+function recordRefusal(state: RunState, pg: { id: string; urlTemplate: string; title: string; exampleUrls: string[] }, el: UIElement, index: number): void {
+  const risk = classifyRisk(el);
+  const decision = policy(state.config.environment, risk, "safe-probe", false);
+  const interaction: UserInteraction = {
+    id: `int_probe-${index}`, source: "safe-probe", pageId: pg.id, targetElementId: el.id, action: "click",
+    risk, decision: decision.decision, decisionReason: decision.reason,
+  };
+  state.interactions.push(interaction);
+  state.observations.push({
+    id: state.newObservationId(), kind: "interaction", at: new Date().toISOString(), interactionId: interaction.id,
+    before: { pageId: pg.id, url: pg.exampleUrls[0]!, urlTemplate: pg.urlTemplate, title: pg.title, visibleElementCount: 0 },
+    after: null, urlChanged: false, navigatedToPageId: null, newlyVisibleElementIds: [], newlyHiddenElementIds: [], validationMessages: [],
+    outcome: "not-executed", outcomeDetail: decision.reason,
+  });
+}
+
+/** Approved (and unapproved) scenarios from the config. */
+export async function runScenarios(state: RunState, page: PwPage, scenarios: Scenario[], log: Log): Promise<void> {
+  // Letters + digits on purpose: a digits-only tag looks like a phone number and gets masked by clean().
+  const runTag = Date.now().toString(36); // e.g. "mh8x2k1q"
+  for (const sc of scenarios) {
+    log(`  scenario "${sc.title}"${sc.approved ? "" : " (NOT approved)"}`);
+    try {
+    if (sc.resetBefore && sc.approved && state.config.resetEndpoint && state.config.environment === "demo") {
+      await page.request.post(new URL(state.config.resetEndpoint, state.config.baseUrl).href);
+    }
+    await page.goto(new URL(sc.startPath, state.config.baseUrl).href, { waitUntil: "domcontentloaded" });
+    await settle(page, state.config.busySelectors);
+    const dateFormat = await appDateFormat(page);
+    const prefix = state.config.testDataPrefix;
+    let openedOwned = false; // did this scenario open a record named "<prefix>…"?
+    for (const [i, step] of sc.steps.entries()) {
+      state.acceptNextDialog = sc.approved && step.acceptDialog;
+      const value = step.value != null ? resolveValue(step.value, { runTag, dateFormat }) : undefined;
+      const obs = await act(state, page, log, {
+        source: "approved-scenario", scenarioId: sc.id, approved: sc.approved, action: step.action, query: step.target,
+        owned: { required: sc.ownedRecordsOnly, opened: openedOwned, prefix },
+        ...(value != null ? { value } : {}), ...(step.expect ? { expect: step.expect } : {}),
+      }, i + 1);
+      if (step.action === "click" && step.target.name.toLowerCase().startsWith(prefix.toLowerCase()) && (obs.outcome === "expectation-met" || obs.outcome === "no-expectation")) openedOwned = true;
+      state.acceptNextDialog = false;
+      if (obs.outcome === "not-executed" || obs.outcome === "error" || obs.outcome === "expectation-failed") {
+        if (i < sc.steps.length - 1) log(`    stopping scenario after step ${i + 1} (${obs.outcome})`);
+        break;
+      }
+    }
+    } catch (e) {
+      if (e instanceof SessionExpiredError || state.sessionExpired) { log(`    ✗ session expired: stopping scenarios. Log in again to continue.`); break; }
+      log(`    ✗  scenario crashed, continuing with the next one: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
+  resolveLinkTargets(state);
+}

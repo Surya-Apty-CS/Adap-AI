@@ -1,0 +1,18 @@
+{
+  "name": "@adap/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@adap/dom-engine": "workspace:*",
+    "@adap/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@adap/demo-crm": "workspace:*",
+    "@adap/discovery": "workspace:*",
+    "@adap/persistence": "workspace:*",
+    "@adap/server": "workspace:*",
+    "@types/chrome": "^0.1.0",
+    "playwright": "^1.64.1"
+  }
+}

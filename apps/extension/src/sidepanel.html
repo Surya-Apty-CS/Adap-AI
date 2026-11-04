@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Adap Guide</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2433;--muted:#5d6678;--line:#dfe3ea;--accent:#2f6fed;--ok:#1f7a45;--warn:#9a6200}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d222b;--fg:#e6e9ef;--muted:#a6aebb;--line:#333a46;--accent:#6f9bff;--ok:#5ccf8c;--warn:#f0b54a}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;height:100vh}
+header{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--card)}header b{font-size:15px}header div{color:var(--muted);font-size:12px}
+#log{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.q{align-self:flex-end;background:var(--accent);color:#fff;border-radius:12px 12px 2px 12px;padding:6px 10px;max-width:85%}
+.a{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.a h4{margin:8px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.a ol{margin:0;padding-left:20px}.a li{margin:2px 0}
+button{font:inherit;border-radius:8px;padding:6px 12px;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#guide{border-top:1px solid var(--line);background:var(--card);padding:10px 14px;max-height:45vh;overflow:auto}
+#guide[hidden]{display:none}
+#guide ol{padding-left:20px;margin:6px 0}#guide li.done{color:var(--muted);text-decoration:line-through}#guide li.cur{font-weight:600}
+.msg{color:var(--warn);font-size:13px;margin:6px 0}.ok{color:var(--ok);font-weight:600}
+form{display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--line);background:var(--card)}
+input{flex:1;font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+details{padding:4px 14px 10px;background:var(--card);color:var(--muted);font-size:12px}details input{width:100%;margin-top:4px}
+.muted{color:var(--muted)}
+#checklist{border-top:1px solid var(--line);background:var(--card);padding:10px 14px;max-height:60vh;overflow:auto}
+#checklist[hidden]{display:none}
+.stop{background:#fdecec;border-left:3px solid #b42318;padding:6px 8px;margin:6px 0;font-size:13px;color:#7a1a12}
+@media (prefers-color-scheme:dark){.stop{background:#3a1d1d;color:#ffb4ab}}
+.sec{margin:10px 0 4px;font-weight:600}.sec small{font-weight:400;color:var(--muted)}
+.item{display:flex;gap:6px;align-items:flex-start;margin:3px 0;font-size:13px}
+.item input{margin-top:3px}.item .note{color:var(--muted);font-size:12px}
+.badge{font-size:11px;border-radius:8px;padding:0 6px;background:#b42318;color:#fff;margin-left:4px}
+.onlyif{color:var(--warn);font-size:12px}
+.linkbtn{border:none;background:none;color:var(--accent);padding:0 2px;font-size:12px;cursor:pointer}
+</style>
+</head>
+<body>
+<header><b>Adap Guide</b><div id="where">Ask how to do something on this site.</div></header>
+<main id="log" aria-live="polite"></main>
+<section id="checklist" hidden></section>
+<section id="guide" hidden></section>
+<form id="ask"><input id="q" placeholder="e.g. How do I create an opportunity?" autocomplete="off" aria-label="Your question"><button class="primary">Ask</button></form>
+<details><summary>Settings</summary>
+<label>Answer server URL<input id="server" placeholder="http://localhost:4500"></label>
+<label style="display:block;margin-top:6px">API key<input id="apikey" type="password" placeholder="adap_… (from pnpm db create-key)" autocomplete="off"></label>
+</details>
+<script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+export * from "./types.js";
+export { scanDocument, checkSelectors, signatureOf, resolveOne } from "./analyze.js";
+export { walkDeep, shadowRootOf, composedParent } from "./traverse.js";
+export { accessibleName } from "./accessible-name.js";
+export { isDynamicValue, isSensitive } from "./stability.js";
+export { sanitizeUrl, clean } from "./text.js";
+export { installClosedShadowRootCapture } from "./shadow-shim.js";
+export * from "./picker/index.js";
+export * from "./doc-runtime/index.js";
+export * from "./field-label.js";

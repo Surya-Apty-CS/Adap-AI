@@ -1,0 +1,8 @@
+packages:
+  - "packages/*"
+  - "apps/discovery"
+  - "apps/server"
+  - "apps/extension"
+  - "fixtures/demo-crm"
+allowBuilds:
+  esbuild: true

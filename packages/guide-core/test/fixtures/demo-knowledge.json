@@ -1,0 +1,4216 @@
+{
+  "appId": "app_demo-crm",
+  "appName": "Demo CRM",
+  "origin": "http://localhost:4310",
+  "generatedAt": "2026-11-04T09:43:37.140Z",
+  "runId": "2026-11-04T09-42-40-658Z",
+  "homeTemplate": "/",
+  "pages": [
+    {
+      "template": "/",
+      "title": "Home · Demo CRM",
+      "purpose": "Your starting page with quick actions.",
+      "directPath": "/",
+      "names": [
+        "Welcome back"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/accounts",
+      "title": "Accounts · Demo CRM",
+      "purpose": "The list of customer accounts.",
+      "directPath": "/accounts",
+      "names": [
+        "Accounts"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/opportunities",
+      "title": "Opportunities · Demo CRM",
+      "purpose": "The list of all opportunities (deals).",
+      "directPath": "/opportunities",
+      "names": [
+        "Opportunities"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/opportunities/new",
+      "title": "New Opportunity · Demo CRM",
+      "purpose": "The form for creating a new opportunity.",
+      "directPath": "/opportunities/new",
+      "names": [
+        "New Opportunity"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/contacts",
+      "title": "Contacts · Demo CRM",
+      "purpose": "The \"Contacts · Demo CRM\" page.",
+      "directPath": "/contacts",
+      "names": [
+        "Contacts"
+      ],
+      "openers": [
+        {
+          "label": "New Contact",
+          "element": {
+            "elementId": "el_0zrakj60v76k1i",
+            "role": "button",
+            "name": "New Contact",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"New Contact\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"New Contact\")",
+                "shadowHostPath": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "template": "/settings",
+      "title": "Settings · Demo CRM",
+      "purpose": "Your personal settings.",
+      "directPath": "/settings",
+      "names": [
+        "Settings"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/accounts/new",
+      "title": "New Account · Demo CRM",
+      "purpose": "The form for creating a new account.",
+      "directPath": "/accounts/new",
+      "names": [
+        "New Account"
+      ],
+      "openers": []
+    },
+    {
+      "template": "/accounts/{id}",
+      "title": "Acme Corporation · Demo CRM",
+      "purpose": "The details of one account.",
+      "names": [],
+      "openers": []
+    },
+    {
+      "template": "/accounts/{id}/edit",
+      "title": "Edit Acme Corporation · Demo CRM",
+      "purpose": "The form for editing an account.",
+      "names": [],
+      "openers": []
+    },
+    {
+      "template": "/opportunities/{id}",
+      "title": "Acme renewal · Demo CRM",
+      "purpose": "The details of one opportunity.",
+      "names": [],
+      "openers": []
+    },
+    {
+      "template": "/opportunities/{id}/edit",
+      "title": "Edit Acme renewal · Demo CRM",
+      "purpose": "The form for editing an opportunity.",
+      "names": [],
+      "openers": []
+    }
+  ],
+  "nav": [
+    {
+      "from": "/",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1vyuuas1yttngo",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "nav a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//nav //a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0k4rulb1nbp9sz",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0vqmyzx05lq75d",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0qrvvi50iidqxl",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/",
+      "to": "/opportunities/new",
+      "kind": "link",
+      "element": {
+        "elementId": "el_10ytweo1dn0ka4",
+        "role": "link",
+        "name": "New Opportunity",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\\/new\"].btn",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"New Opportunity\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities/new\"][contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"New Opportunity\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "New Opportunity",
+      "inNavigation": false,
+      "observed": false
+    },
+    {
+      "from": "/accounts",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_04lowlq1rmbvka",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_12chcuw05wnhho",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0m7mdhw1wkp5t4",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0qv9n181cn6ph4",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts",
+      "to": "/accounts/new",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0whvln41k2e6x8",
+        "role": "link",
+        "name": "New Account",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a.btn",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"New Account\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"New Account\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "New Account",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/accounts",
+      "to": "/accounts/{id}",
+      "kind": "choice",
+      "label": "a record from the list",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/opportunities",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0eiu75m1y9hefi",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_00uxsz10pyovx5",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_14nefso0csffh0",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0tt45ew0lcx6ho",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities",
+      "to": "/opportunities/new",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0a8be8m1v4xc4y",
+        "role": "link",
+        "name": "New Opportunity",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a.btn",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "test-id",
+            "value": "[data-testid=\"new-opportunity\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"New Opportunity\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"New Opportunity\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "New Opportunity",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/opportunities",
+      "to": "/opportunities/{id}",
+      "kind": "choice",
+      "label": "a record from the list",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/opportunities/new",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0dx8rjg110he7c",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/new",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0ei7p9b1ww2e1f",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/new",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0zd6tbm1m03lty",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "nav a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//nav //a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/new",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1xkhtoi1lmqffa",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/new",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_103f9m61llen7e",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/contacts",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0bnc9zi1bn4zo2",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/contacts",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_09ucnvd0spc2ph",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/contacts",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1o9p3vc1r628o4",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/contacts",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1v49mxo0owsno0",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/settings",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_02ai3x40d6m7ss",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/settings",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_16rv0f70nr16tr",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/settings",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0tnymly02dufia",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/settings",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_14xkdd20fwvo6q",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/new",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0vexcv715nwixb",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/new",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0tqlxno13s7krc",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "nav a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//nav //a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/new",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0zba9nj1vbethv",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/new",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_12vah651b9w935",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/new",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0io0pa51tsd2a1",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1np325c0j3b510",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1wtvehn16ctp2v",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0tg99ou014ysei",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0a43uxq1uk2th6",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1bregxu0m3xbc6",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/opportunities/new",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0iawj2r1kfizlb",
+        "role": "link",
+        "name": "New Opportunity",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\\/new\\?account\\=1\"].btn",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"New Opportunity\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities/new?account=1\"][contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"New Opportunity\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "New Opportunity",
+      "inNavigation": false,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}",
+      "to": "/accounts/{id}/edit",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1bjaple199nx4m",
+        "role": "link",
+        "name": "Edit",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a.btn.secondary",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Edit\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")][contains(concat(\" \",normalize-space(@class),\" \"),\" secondary \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Edit\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Edit",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0nucqhh04yl56x",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_05lx8ha1r84b8a",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0zcywul1e4m32x",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1hbwqev1d9hkkj",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1sc6lyr1orw79j",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/accounts/{id}/edit",
+      "to": "/accounts/{id}",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0uv8zum1b6ub2a",
+        "role": "link",
+        "name": "Cancel",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\\/1\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Cancel\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts/1\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Cancel\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Cancel",
+      "inNavigation": false,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1jp8fl312mcpfv",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0h09vuo1bno3gc",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_07fui2j0b0d1av",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "nav a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//nav //a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1fugg7d0xqjy4l",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1304nw11705y1h",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}",
+      "to": "/opportunities/{id}/edit",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1lxe1i81jcwvyk",
+        "role": "link",
+        "name": "Edit",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a.btn",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Edit\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Edit\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Edit",
+      "inNavigation": false,
+      "observed": true
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1p24x6v152qfd7",
+        "role": "link",
+        "name": "Home",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Home\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Home\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Home",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/accounts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0b9ql5s15o83cs",
+        "role": "link",
+        "name": "Accounts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Accounts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/accounts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Accounts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Accounts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/opportunities",
+      "kind": "link",
+      "element": {
+        "elementId": "el_11mjdln1s4tb2v",
+        "role": "link",
+        "name": "Opportunities",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Opportunities\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Opportunities\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Opportunities",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/contacts",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0sp7o6h0rr3y11",
+        "role": "link",
+        "name": "Contacts",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Contacts\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/contacts\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Contacts\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Contacts",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/settings",
+      "kind": "link",
+      "element": {
+        "elementId": "el_1in5csx110pxxx",
+        "role": "link",
+        "name": "Settings",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Settings\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/settings\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Settings\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Settings",
+      "inNavigation": true,
+      "observed": false
+    },
+    {
+      "from": "/opportunities/{id}/edit",
+      "to": "/opportunities/{id}",
+      "kind": "link",
+      "element": {
+        "elementId": "el_0licpcy1s2y9o6",
+        "role": "link",
+        "name": "Cancel",
+        "framePath": [],
+        "selectors": [
+          {
+            "strategy": "picker-css",
+            "value": "a[href=\"\\/opportunities\\/101\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "role-name",
+            "value": "{\"role\":\"link\",\"name\":\"Cancel\"}",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-xpath",
+            "value": ".//a[@href=\"/opportunities/101\"]",
+            "shadowHostPath": []
+          },
+          {
+            "strategy": "picker-jquery",
+            "value": "a:contains(\"Cancel\")",
+            "shadowHostPath": []
+          }
+        ]
+      },
+      "label": "Cancel",
+      "inNavigation": false,
+      "observed": false
+    }
+  ],
+  "processes": [
+    {
+      "id": "create-opportunity",
+      "title": "Create an opportunity",
+      "summary": "Record a new potential deal with a customer account.",
+      "description": "Creating an opportunity starts tracking a deal you're working on: who it's with, what stage it's at and when you expect to close it. Sales forecasts and pipeline reports are built from opportunities.",
+      "aliases": [
+        "new opportunity",
+        "add opportunity",
+        "new deal",
+        "log a deal",
+        "add a deal",
+        "create deal"
+      ],
+      "verbs": [
+        "create",
+        "new",
+        "add",
+        "log",
+        "make",
+        "start"
+      ],
+      "terms": [
+        "Opportunity",
+        "Account",
+        "Stage"
+      ],
+      "startPageTemplate": "/opportunities/new",
+      "prerequisites": [
+        "Have these ready: Opportunity Name, Close Date, Stage."
+      ],
+      "steps": [
+        {
+          "id": "create-opportunity-1",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_0c3m3qt0olk4ll",
+            "role": "textbox",
+            "name": "Opportunity Name",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "name",
+                "value": "input[name=\"opportunityName\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Opportunity Name\"}",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Opportunity Name**.",
+          "detail": "Use a name your team will recognise, e.g. \"Acme – 50 laptops\".",
+          "pageTemplate": "/opportunities/new",
+          "required": true,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-2",
+          "kind": "action",
+          "action": "select",
+          "element": {
+            "elementId": "el_0ian3t2182leca",
+            "role": "combobox",
+            "name": "Account",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "select",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"acct\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "select[name=\"accountId\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Account\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//select",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "select:contains(\"-- None --\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Account**.",
+          "detail": "The customer company this deal is with.",
+          "pageTemplate": "/opportunities/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-3",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_1u93kd709he26n",
+            "role": "textbox",
+            "name": "Close Date",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "name",
+                "value": "input[name=\"closeDate\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Close Date\"}",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Close Date**.",
+          "detail": "The date you expect the deal to close. You can change it later.",
+          "pageTemplate": "/opportunities/new",
+          "required": true,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-4",
+          "kind": "action",
+          "action": "select",
+          "element": {
+            "elementId": "el_0hq5g1u1g2nc5q",
+            "role": "combobox",
+            "name": "Stage",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "select[id=\"stage\"]",
+                "shadowHostPath": [
+                  "crm-stage-picker"
+                ]
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"stage\"]",
+                "shadowHostPath": [
+                  "crm-stage-picker"
+                ]
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Stage\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "select:contains(\"-- Select --ProspectingQualificationProposalNegotiationClosed Won\")",
+                "shadowHostPath": [
+                  "crm-stage-picker"
+                ]
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Stage**.",
+          "detail": "Where the deal is in your sales process. Probability fills in automatically.",
+          "pageTemplate": "/opportunities/new",
+          "required": true,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-5",
+          "kind": "action",
+          "action": "choose",
+          "element": {
+            "elementId": "el_0bn11wb0rchorb",
+            "role": "combobox",
+            "name": "Lead source",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[type=\"button\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Lead source\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@type=\"button\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"-- None --\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Lead source**.",
+          "pageTemplate": "/opportunities/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-6",
+          "kind": "action",
+          "action": "lookup",
+          "element": {
+            "elementId": "el_1w7s6zq114oji2",
+            "role": "combobox",
+            "name": "Campaign",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "input[id=\"campaign\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"campaign\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Campaign\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//input[@id=\"campaign\"]",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Search for and select **Campaign**.",
+          "pageTemplate": "/opportunities/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-7",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_099o2ov0wx43cr",
+            "role": "textbox",
+            "name": "Description",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "textarea",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "textarea[name=\"description\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Description\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//textarea",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Description**.",
+          "pageTemplate": "/opportunities/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-opportunity-8",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_18h6r4q1ep9oxi",
+            "role": "button",
+            "name": "Save",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"Save\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"Save\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **Save**.",
+          "pageTemplate": "/opportunities/new",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/opportunities/{id}"
+          },
+          "status": "verified"
+        }
+      ],
+      "outcome": "When it works, you land on: The details of one opportunity.",
+      "validationTips": [
+        "If you see \"Please fix 3 field(s) before saving.\", fill in the highlighted field and try again.",
+        "If you see \"Opportunity Name is required.\", fill in the highlighted field and try again.",
+        "If you see \"Close Date is required.\", fill in the highlighted field and try again.",
+        "If you see \"Stage is required.\", fill in the highlighted field and try again."
+      ],
+      "source": "observed-scenario",
+      "textSource": "catalog"
+    },
+    {
+      "id": "edit-opportunity",
+      "title": "Edit an opportunity",
+      "summary": "Change the details of an existing deal, such as its stage or close date.",
+      "description": "Keep opportunities up to date as deals progress: moving the stage, changing the close date or renaming it keeps forecasts accurate.",
+      "aliases": [
+        "update opportunity",
+        "change opportunity",
+        "edit deal",
+        "update deal",
+        "change stage",
+        "move stage",
+        "update close date"
+      ],
+      "verbs": [
+        "edit",
+        "update",
+        "change",
+        "modify",
+        "move"
+      ],
+      "terms": [
+        "Opportunity",
+        "Stage"
+      ],
+      "startPageTemplate": "/opportunities",
+      "prerequisites": [],
+      "steps": [
+        {
+          "id": "edit-opportunity-1",
+          "kind": "choose-record",
+          "action": "click",
+          "instruction": "Open the **opportunity** you want to edit from the list.",
+          "pageTemplate": "/opportunities",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/opportunities/{id}"
+          },
+          "recordLinkTemplate": "/opportunities/{id}",
+          "status": "verified"
+        },
+        {
+          "id": "edit-opportunity-2",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_1lxe1i81jcwvyk",
+            "role": "link",
+            "name": "Edit",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "a.btn",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"link\",\"name\":\"Edit\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "a:contains(\"Edit\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click the **Edit** link.",
+          "pageTemplate": "/opportunities/{id}",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/opportunities/{id}/edit"
+          },
+          "status": "verified"
+        },
+        {
+          "id": "edit-opportunity-3",
+          "kind": "action",
+          "action": "select",
+          "element": {
+            "elementId": "el_16crk430bz1rcf",
+            "role": "combobox",
+            "name": "Stage",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "select[id=\"e-stage\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"e-stage\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "select[name=\"stage\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Stage\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//select[@id=\"e-stage\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "select:contains(\"ProspectingQualificationProposalNegotiationQuote ReadyClosed Won\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Stage**.",
+          "detail": "Pick the stage that matches where the deal is now.",
+          "pageTemplate": "/opportunities/{id}/edit",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Opportunity details",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "edit-opportunity-4",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_19pmeil15pbdgh",
+            "role": "button",
+            "name": "Save",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"Save\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"Save\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **Save**.",
+          "pageTemplate": "/opportunities/{id}/edit",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/opportunities/{id}"
+          },
+          "status": "verified"
+        }
+      ],
+      "outcome": "When it works, you land on: The details of one opportunity.",
+      "validationTips": [],
+      "source": "observed-scenario",
+      "textSource": "catalog"
+    },
+    {
+      "id": "create-account",
+      "title": "Create an account",
+      "summary": "Add a new customer or partner company.",
+      "description": "Creating an account adds a company you do business with. Opportunities and contacts are then linked to that account, so create the account first when you start working with a new customer.",
+      "aliases": [
+        "new account",
+        "add account",
+        "add a customer",
+        "new customer",
+        "create customer",
+        "add company",
+        "new company"
+      ],
+      "verbs": [
+        "create",
+        "new",
+        "add",
+        "make",
+        "register"
+      ],
+      "terms": [
+        "Account"
+      ],
+      "startPageTemplate": "/accounts",
+      "prerequisites": [
+        "Have these ready: Account Name."
+      ],
+      "steps": [
+        {
+          "id": "create-account-1",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_0whvln41k2e6x8",
+            "role": "link",
+            "name": "New Account",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "a.btn",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"link\",\"name\":\"New Account\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "a:contains(\"New Account\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click the **New Account** link.",
+          "pageTemplate": "/accounts",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/accounts/new"
+          },
+          "status": "verified"
+        },
+        {
+          "id": "create-account-2",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_0lov5xk102mse4",
+            "role": "textbox",
+            "name": "Account Name",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "name",
+                "value": "input[name=\"accountName\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Account Name\"}",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Account Name**.",
+          "detail": "The company's name as your team knows it.",
+          "pageTemplate": "/accounts/new",
+          "required": true,
+          "ordering": "any-order",
+          "group": "Account details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-account-3",
+          "kind": "action",
+          "action": "select",
+          "element": {
+            "elementId": "el_02fatlr0woqd2r",
+            "role": "combobox",
+            "name": "Industry",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "select[id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "select[name=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Industry\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//select[@id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "select:contains(\"-- None --ManufacturingEnergySoftwareRetailHealthcare\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Industry**.",
+          "detail": "Used for reporting and segmenting customers.",
+          "pageTemplate": "/accounts/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Account details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-account-4",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_1lo0xdk0mcvyyc",
+            "role": "textbox",
+            "name": "Website",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "input[id=\"website\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"website\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "input[name=\"website\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Website\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//input[@id=\"website\"]",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Website**.",
+          "pageTemplate": "/accounts/new",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Account details",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "create-account-5",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_0lxe6q303k48o7",
+            "role": "button",
+            "name": "Save",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"Save\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"Save\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **Save**.",
+          "pageTemplate": "/accounts/new",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/accounts/{id}"
+          },
+          "status": "verified"
+        }
+      ],
+      "outcome": "A message says the account was created, and its page opens.",
+      "validationTips": [
+        "If you see \"Account Name is required.\", fill in the highlighted field and try again."
+      ],
+      "source": "observed-scenario",
+      "textSource": "catalog"
+    },
+    {
+      "id": "edit-account",
+      "title": "Edit an account",
+      "summary": "Change a company's details, such as its name or industry.",
+      "description": "Keep account details current so reports and everyone working with the customer see the right information.",
+      "aliases": [
+        "update account",
+        "change account",
+        "edit customer",
+        "update customer",
+        "change industry",
+        "rename account"
+      ],
+      "verbs": [
+        "edit",
+        "update",
+        "change",
+        "modify",
+        "rename"
+      ],
+      "terms": [
+        "Account"
+      ],
+      "startPageTemplate": "/accounts",
+      "prerequisites": [],
+      "steps": [
+        {
+          "id": "edit-account-1",
+          "kind": "choose-record",
+          "action": "click",
+          "instruction": "Open the **account** you want to edit from the list.",
+          "pageTemplate": "/accounts",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/accounts/{id}"
+          },
+          "recordLinkTemplate": "/accounts/{id}",
+          "status": "verified"
+        },
+        {
+          "id": "edit-account-2",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_1bjaple199nx4m",
+            "role": "link",
+            "name": "Edit",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "a.btn.secondary",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"link\",\"name\":\"Edit\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//a[contains(concat(\" \",normalize-space(@class),\" \"),\" btn \")][contains(concat(\" \",normalize-space(@class),\" \"),\" secondary \")]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "a:contains(\"Edit\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click the **Edit** link.",
+          "pageTemplate": "/accounts/{id}",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/accounts/{id}/edit"
+          },
+          "status": "verified"
+        },
+        {
+          "id": "edit-account-3",
+          "kind": "action",
+          "action": "select",
+          "element": {
+            "elementId": "el_0sj72hd1dw2sq5",
+            "role": "combobox",
+            "name": "Industry",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "select[id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "select[name=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"combobox\",\"name\":\"Industry\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//select[@id=\"industry\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "select:contains(\"-- None --ManufacturingEnergySoftwareRetailHealthcare\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Choose a value for **Industry**.",
+          "detail": "Pick the industry that best describes the company.",
+          "pageTemplate": "/accounts/{id}/edit",
+          "required": false,
+          "ordering": "any-order",
+          "group": "Account details",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "edit-account-4",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_1pnsunl1tqe4jp",
+            "role": "button",
+            "name": "Save",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"Save\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"Save\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **Save**.",
+          "pageTemplate": "/accounts/{id}/edit",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "url",
+            "urlTemplate": "/accounts/{id}"
+          },
+          "status": "verified"
+        }
+      ],
+      "outcome": "A message says the account was saved.",
+      "validationTips": [],
+      "source": "observed-scenario",
+      "textSource": "catalog"
+    },
+    {
+      "id": "discovered-create-contact",
+      "title": "Create Contact",
+      "summary": "Create a new Contact.",
+      "description": "Discovered automatically from the \"New Contact\" form on Contacts · Demo CRM. Not yet verified by a test run.",
+      "aliases": [
+        "new Contact",
+        "create Contact",
+        "add Contact",
+        "add a Contact",
+        "create a Contact"
+      ],
+      "verbs": [
+        "create",
+        "new",
+        "add",
+        "make"
+      ],
+      "terms": [],
+      "startPageTemplate": "/contacts",
+      "prerequisites": [
+        "Have these ready: First Name, Last Name."
+      ],
+      "steps": [
+        {
+          "id": "discovered-create-contact-0",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_0zrakj60v76k1i",
+            "role": "button",
+            "name": "New Contact",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"New Contact\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@id=\"new-contact\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"New Contact\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **New Contact**.",
+          "pageTemplate": "/contacts",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "click"
+          },
+          "status": "observed"
+        },
+        {
+          "id": "discovered-create-contact-1",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_1f09bq3115imwf",
+            "role": "textbox",
+            "name": "First Name",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "input[id=\"c-first\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"c-first\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "input[name=\"firstName\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"First Name\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//input[@id=\"c-first\"]",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **First Name**.",
+          "pageTemplate": "/contacts",
+          "required": true,
+          "ordering": "any-order",
+          "group": "New Contact",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "unverified"
+        },
+        {
+          "id": "discovered-create-contact-2",
+          "kind": "action",
+          "action": "fill",
+          "element": {
+            "elementId": "el_0d6ulgp16hh471",
+            "role": "textbox",
+            "name": "Last Name",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "input[id=\"c-last\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "id",
+                "value": "[id=\"c-last\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "name",
+                "value": "input[name=\"lastName\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"textbox\",\"name\":\"Last Name\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//input[@id=\"c-last\"]",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Enter **Last Name**.",
+          "pageTemplate": "/contacts",
+          "required": true,
+          "ordering": "any-order",
+          "group": "New Contact",
+          "skipIfFilled": true,
+          "completion": {
+            "kind": "value"
+          },
+          "status": "unverified"
+        },
+        {
+          "id": "discovered-create-contact-save",
+          "kind": "action",
+          "action": "click",
+          "element": {
+            "elementId": "el_14egm2j03ysh93",
+            "role": "button",
+            "name": "Save",
+            "framePath": [],
+            "selectors": [
+              {
+                "strategy": "picker-css",
+                "value": "button[type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "role-name",
+                "value": "{\"role\":\"button\",\"name\":\"Save\"}",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-xpath",
+                "value": ".//button[@type=\"submit\"]",
+                "shadowHostPath": []
+              },
+              {
+                "strategy": "picker-jquery",
+                "value": "button:contains(\"Save\")",
+                "shadowHostPath": []
+              }
+            ]
+          },
+          "instruction": "Click **Save**.",
+          "pageTemplate": "/contacts",
+          "required": true,
+          "ordering": "sequence",
+          "skipIfFilled": false,
+          "completion": {
+            "kind": "click"
+          },
+          "status": "unverified"
+        }
+      ],
+      "outcome": "The new record is saved.",
+      "validationTips": [],
+      "source": "discovered",
+      "textSource": "generated"
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Opportunity",
+      "aliases": [
+        "opportunities",
+        "deal",
+        "deals"
+      ],
+      "definition": "An opportunity is a potential sale you're tracking with a customer account. It records what you're selling, how far along the deal is (its stage) and when you expect it to close.",
+      "source": "catalog"
+    },
+    {
+      "term": "Account",
+      "aliases": [
+        "accounts",
+        "customer",
+        "company"
+      ],
+      "definition": "An account is a company or organisation you do business with. Opportunities and contacts belong to an account.",
+      "source": "catalog"
+    },
+    {
+      "term": "Stage",
+      "aliases": [
+        "stages",
+        "sales stage",
+        "probability"
+      ],
+      "definition": "The stage shows where a deal is in your sales process, from Prospecting to Closed Won. Each stage sets a default probability of winning.",
+      "source": "catalog"
+    }
+  ],
+  "notes": [
+    "open-new-opportunity: verified, but no catalog entry (not approved for users)"
+  ],
+  "sources": [
+    {
+      "id": "demo-handover-guide",
+      "title": "Demo: Renewal handover guide"
+    },
+    {
+      "id": "demo-data-rules",
+      "title": "Demo: CRM data rules"
+    },
+    {
+      "id": "demo-deal-checklist",
+      "title": "Demo: Deal handover checklist",
+      "version": "1.0"
+    }
+  ],
+  "checklists": [
+    {
+      "id": "deal-handover",
+      "title": "Deal Handover Checklist",
+      "summary": "Checks before handing a won deal to delivery.",
+      "description": "Demo checklist: what to verify on the account and the opportunity before handover.",
+      "aliases": [
+        "deal handover",
+        "handover checklist",
+        "deal handover checklist",
+        "hand over a deal",
+        "before handover"
+      ],
+      "sourceId": "demo-deal-checklist",
+      "stopConditions": [
+        "The signed order form is missing.",
+        "No decision maker is recorded."
+      ],
+      "preChecks": [
+        {
+          "id": "pc-a",
+          "label": "Multi-year contract",
+          "sectionId": "A"
+        }
+      ],
+      "parts": [
+        {
+          "title": "Part 1: Account",
+          "sections": [
+            {
+              "id": "1",
+              "title": "Account details",
+              "screen": "Account › Edit",
+              "items": [
+                {
+                  "id": "1.1",
+                  "text": "Industry is set.",
+                  "stop": false,
+                  "anchor": {
+                    "label": "Industry",
+                    "match": "exact",
+                    "pageTemplates": [
+                      "/accounts/new",
+                      "/accounts/{id}/edit"
+                    ]
+                  }
+                },
+                {
+                  "id": "1.2",
+                  "text": "Main contact's Contact Type is correct.",
+                  "stop": false,
+                  "anchor": {
+                    "label": "Contact Type",
+                    "match": "exact",
+                    "pageTemplates": [
+                      "/contacts",
+                      "/accounts/new",
+                      "/accounts/{id}/edit"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Part 2: Opportunity",
+          "sections": [
+            {
+              "id": "2",
+              "title": "Opportunity details",
+              "screen": "Opportunity › Edit",
+              "items": [
+                {
+                  "id": "2.1",
+                  "text": "Signed order form is attached.",
+                  "stop": true
+                },
+                {
+                  "id": "2.2",
+                  "text": "Close Date is the signature date.",
+                  "stop": false,
+                  "anchor": {
+                    "label": "Close Date",
+                    "match": "exact",
+                    "pageTemplates": [
+                      "/opportunities/new",
+                      "/opportunities/{id}/edit"
+                    ]
+                  }
+                },
+                {
+                  "id": "2.3",
+                  "text": "Handover Notes items 1–5 are filled.",
+                  "onlyIf": "Sales Type is Renewal.",
+                  "stop": false,
+                  "anchor": {
+                    "label": "Handover Notes",
+                    "match": "exact",
+                    "element": {
+                      "elementId": "el_1hsawi31r0u57z",
+                      "role": "textbox",
+                      "name": "Handover Notes",
+                      "framePath": [],
+                      "selectors": [
+                        {
+                          "strategy": "picker-css",
+                          "value": "textarea",
+                          "shadowHostPath": []
+                        },
+                        {
+                          "strategy": "id",
+                          "value": "[id=\"e-notes\"]",
+                          "shadowHostPath": []
+                        },
+                        {
+                          "strategy": "name",
+                          "value": "textarea[name=\"handoverNotes\"]",
+                          "shadowHostPath": []
+                        },
+                        {
+                          "strategy": "role-name",
+                          "value": "{\"role\":\"textbox\",\"name\":\"Handover Notes\"}",
+                          "shadowHostPath": []
+                        },
+                        {
+                          "strategy": "picker-xpath",
+                          "value": ".//textarea",
+                          "shadowHostPath": []
+                        },
+                        {
+                          "strategy": "picker-jquery",
+                          "value": "textarea:contains(\"Customer prefers email contact.\")",
+                          "shadowHostPath": []
+                        }
+                      ]
+                    },
+                    "pageTemplates": [
+                      "/opportunities/{id}/edit"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "id": "A",
+              "title": "Multi-year contracts",
+              "appliesWhen": "Multi-year contract",
+              "items": [
+                {
+                  "id": "A.1",
+                  "text": "Contract term (months) is in Handover Notes.",
+                  "note": "Item 2 of the template.",
+                  "stop": false
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "textSource": "catalog"
+    }
+  ],
+  "tips": [
+    {
+      "id": "handover-notes-renewal",
+      "title": "Handover Notes for renewals",
+      "summary": "Enter the five handover items in Handover Notes, numbered 1 to 5.",
+      "aliases": [
+        "handover notes",
+        "handover note",
+        "renewal notes",
+        "five items",
+        "5 items"
+      ],
+      "sourceId": "demo-handover-guide",
+      "anchor": {
+        "label": "Handover Notes",
+        "match": "exact",
+        "screen": "Opportunity › Edit (Sales Type = Renewal)",
+        "element": {
+          "elementId": "el_1hsawi31r0u57z",
+          "role": "textbox",
+          "name": "Handover Notes",
+          "framePath": [],
+          "selectors": [
+            {
+              "strategy": "picker-css",
+              "value": "textarea",
+              "shadowHostPath": []
+            },
+            {
+              "strategy": "id",
+              "value": "[id=\"e-notes\"]",
+              "shadowHostPath": []
+            },
+            {
+              "strategy": "name",
+              "value": "textarea[name=\"handoverNotes\"]",
+              "shadowHostPath": []
+            },
+            {
+              "strategy": "role-name",
+              "value": "{\"role\":\"textbox\",\"name\":\"Handover Notes\"}",
+              "shadowHostPath": []
+            },
+            {
+              "strategy": "picker-xpath",
+              "value": ".//textarea",
+              "shadowHostPath": []
+            },
+            {
+              "strategy": "picker-jquery",
+              "value": "textarea:contains(\"Customer prefers email contact.\")",
+              "shadowHostPath": []
+            }
+          ]
+        },
+        "pageTemplates": [
+          "/opportunities/{id}/edit"
+        ]
+      },
+      "appliesWhen": [
+        {
+          "field": {
+            "label": "Sales Type",
+            "match": "exact",
+            "element": {
+              "elementId": "el_186z0fu0fdmtqm",
+              "role": "combobox",
+              "name": "Sales Type",
+              "framePath": [],
+              "selectors": [
+                {
+                  "strategy": "picker-css",
+                  "value": "select[id=\"e-sales-type\"]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "id",
+                  "value": "[id=\"e-sales-type\"]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "name",
+                  "value": "select[name=\"salesType\"]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "role-name",
+                  "value": "{\"role\":\"combobox\",\"name\":\"Sales Type\"}",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "picker-xpath",
+                  "value": ".//select[@id=\"e-sales-type\"]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "picker-jquery",
+                  "value": "select:contains(\"New SaleRenewal\")",
+                  "shadowHostPath": []
+                }
+              ]
+            },
+            "pageTemplates": [
+              "/opportunities/{id}/edit"
+            ]
+          },
+          "op": "equals",
+          "value": "Renewal"
+        }
+      ],
+      "lines": [
+        "For **renewal** opportunities, add these five items in Handover Notes, numbered **1 to 5**:",
+        "**1. Current scope**: what the customer has today.",
+        "**2. Contract term (months)**",
+        "**3. Pricing change (Yes/No)**",
+        "**4. Decision maker**",
+        "**5. Open risks** raised by the customer.",
+        "Keep any existing notes: **add** the five items, don't overwrite earlier notes."
+      ],
+      "template": "1. Current scope: \n2. Contract term (months): \n3. Pricing change (Yes/No): \n4. Decision maker: \n5. Open risks: ",
+      "reminders": [
+        {
+          "id": "before-create-quote",
+          "kind": "before-click",
+          "target": {
+            "label": "Create Quote",
+            "role": "button",
+            "match": "exact",
+            "element": {
+              "elementId": "el_0xwid8z19fv1nz",
+              "role": "button",
+              "name": "Create Quote",
+              "framePath": [],
+              "selectors": [
+                {
+                  "strategy": "picker-css",
+                  "value": "button[id]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "id",
+                  "value": "[id=\"create-quote\"]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "role-name",
+                  "value": "{\"role\":\"button\",\"name\":\"Create Quote\"}",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "picker-xpath",
+                  "value": ".//button[@id]",
+                  "shadowHostPath": []
+                },
+                {
+                  "strategy": "picker-jquery",
+                  "value": "button:contains(\"Create Quote\")",
+                  "shadowHostPath": []
+                }
+              ]
+            },
+            "pageTemplates": [
+              "/opportunities/{id}/edit"
+            ]
+          },
+          "message": "Before creating the quote, complete the five **Handover Notes** items (1–5) for this renewal."
+        },
+        {
+          "id": "at-quote-ready",
+          "kind": "on-value",
+          "field": {
+            "label": "Stage",
+            "match": "exact",
+            "pageTemplates": [
+              "/opportunities/new",
+              "/opportunities/{id}/edit"
+            ]
+          },
+          "op": "equals",
+          "value": "Quote Ready",
+          "message": "This renewal reached **Quote Ready** but Handover Notes items 1–5 aren't complete. Go back to Handover Notes and add them."
+        }
+      ],
+      "restrictive": false,
+      "textSource": "catalog"
+    }
+  ],
+  "rules": [
+    {
+      "id": "employee-contact-type",
+      "title": "Employee Contact Type",
+      "summary": "\"Employee\" is reserved for your own staff.",
+      "aliases": [
+        "employee contact type",
+        "contact type",
+        "employee contact",
+        "contact type employee"
+      ],
+      "sourceId": "demo-data-rules",
+      "when": [
+        {
+          "field": {
+            "label": "Contact Type",
+            "match": "exact",
+            "pageTemplates": [
+              "/contacts",
+              "/accounts/new",
+              "/accounts/{id}/edit"
+            ]
+          },
+          "op": "equals",
+          "value": "Employee"
+        }
+      ],
+      "block": [
+        {
+          "label": "Save",
+          "role": "button",
+          "match": "exact",
+          "pageTemplates": [
+            "/opportunities/new",
+            "/contacts",
+            "/accounts/new",
+            "/accounts/{id}/edit",
+            "/opportunities/{id}/edit"
+          ]
+        }
+      ],
+      "anchor": {
+        "label": "Contact Type",
+        "match": "exact",
+        "pageTemplates": [
+          "/contacts",
+          "/accounts/new",
+          "/accounts/{id}/edit"
+        ]
+      },
+      "message": "\"Employee\" is only for your own company's staff. Choose the contact type that matches this contact. Save is disabled while Employee is selected.",
+      "textSource": "catalog"
+    }
+  ],
+  "fields": [
+    {
+      "label": "What's new",
+      "role": "button",
+      "pageTemplates": [
+        "/"
+      ]
+    },
+    {
+      "label": "Search help",
+      "role": "searchbox",
+      "pageTemplates": [
+        "/opportunities"
+      ]
+    },
+    {
+      "label": "Contact support",
+      "role": "button",
+      "pageTemplates": [
+        "/opportunities"
+      ]
+    },
+    {
+      "label": "Opportunity Name",
+      "role": "textbox",
+      "pageTemplates": [
+        "/opportunities/new",
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Account",
+      "role": "combobox",
+      "pageTemplates": [
+        "/opportunities/new"
+      ]
+    },
+    {
+      "label": "Close Date",
+      "role": "textbox",
+      "pageTemplates": [
+        "/opportunities/new",
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Stage",
+      "role": "combobox",
+      "pageTemplates": [
+        "/opportunities/new",
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Lead source",
+      "role": "combobox",
+      "pageTemplates": [
+        "/opportunities/new"
+      ]
+    },
+    {
+      "label": "Campaign",
+      "role": "combobox",
+      "pageTemplates": [
+        "/opportunities/new"
+      ]
+    },
+    {
+      "label": "Probability (%)",
+      "role": "spinbutton",
+      "pageTemplates": [
+        "/opportunities/new"
+      ]
+    },
+    {
+      "label": "Description",
+      "role": "textbox",
+      "pageTemplates": [
+        "/opportunities/new"
+      ]
+    },
+    {
+      "label": "New Contact",
+      "role": "button",
+      "pageTemplates": [
+        "/contacts"
+      ]
+    },
+    {
+      "label": "Contact Type",
+      "role": "combobox",
+      "pageTemplates": [
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Email",
+      "role": "textbox",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Profile",
+      "role": "tab",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Notifications",
+      "role": "tab",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Security",
+      "role": "tab",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Display name",
+      "role": "textbox",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Save settings",
+      "role": "button",
+      "pageTemplates": [
+        "/settings"
+      ]
+    },
+    {
+      "label": "Account Name",
+      "role": "textbox",
+      "pageTemplates": [
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Industry",
+      "role": "combobox",
+      "pageTemplates": [
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Website",
+      "role": "textbox",
+      "pageTemplates": [
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Delete account",
+      "role": "button",
+      "pageTemplates": [
+        "/accounts/{id}"
+      ]
+    },
+    {
+      "label": "Sales Type",
+      "role": "combobox",
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Handover Notes",
+      "role": "textbox",
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Create Quote",
+      "role": "button",
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "label": "Handover Notes",
+      "context": "Handover Notes for renewals",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Sales Type",
+      "context": "Handover Notes for renewals",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Create Quote",
+      "context": "Handover Notes for renewals",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Stage",
+      "context": "Handover Notes for renewals",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/new",
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Contact Type",
+      "context": "Employee Contact Type",
+      "found": true,
+      "pageTemplates": [
+        "/contacts",
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Save",
+      "context": "Employee Contact Type",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/new",
+        "/contacts",
+        "/accounts/new",
+        "/accounts/{id}/edit",
+        "/opportunities/{id}/edit"
+      ]
+    },
+    {
+      "label": "Industry",
+      "context": "Deal Handover Checklist › Account details",
+      "found": true,
+      "pageTemplates": [
+        "/accounts/new",
+        "/accounts/{id}/edit"
+      ]
+    },
+    {
+      "label": "Close Date",
+      "context": "Deal Handover Checklist › Opportunity details",
+      "found": true,
+      "pageTemplates": [
+        "/opportunities/new",
+        "/opportunities/{id}/edit"
+      ]
+    }
+  ]
+}
