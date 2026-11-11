@@ -103,6 +103,11 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
   // ------------------------------------------------ navigation graph
   const nav: NavEdge[] = [];
   for (const p of appPages) {
+    // Records opened by clicking a list row (no link element): the user picks a record from the list.
+    for (const l of p.outgoingLinks.filter((x) => !x.viaElementId && x.toPageId && x.toPageId !== p.id)) {
+      const to = tplOf(l.toPageId);
+      if (to && !nav.some((e) => e.from === p.urlTemplate && e.to === to)) nav.push({ from: p.urlTemplate, to, kind: "choice", label: "a record from the list", inNavigation: false, observed: true });
+    }
     const byTarget = new Map<string, typeof p.outgoingLinks>();
     for (const l of p.outgoingLinks) {
       const to = tplOf(l.toPageId);

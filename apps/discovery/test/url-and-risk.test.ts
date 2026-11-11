@@ -41,7 +41,7 @@ describe("risk classification", () => {
 describe("panel openers and menu form openers are safe to open", () => {
   const el = (role: string, name: string, aria: Record<string, string> = {}) =>
     ({ role, accessibleName: name, tag: role === "link" ? "a" : "button", aria, context: { ancestors: [], shadowHosts: [], inClosedShadowRoot: false } }) as unknown as Parameters<typeof classifyRisk>[0];
-  it.each([["button", "Filter"], ["button", "Sort"], ["button", "Display"], ["button", "Group"], ["button", "Bulk Actions"], ["menuitem", "Add Purchase Receipt"], ["menuitem", "New Invoice"]])(
+  it.each([["button", "Filter"], ["button", "Sort"], ["button", "Display"], ["button", "Group"], ["button", "Bulk Actions"], ["menuitem", "Add Purchase Receipt"], ["menuitem", "New Invoice"], ["button", "Edit"], ["button", "Edit Contact"], ["menuitem", "Edit"]])(
     "%s %s → safe", (role, name) => expect(classifyRisk(el(role, name))).toBe("safe"));
   it.each([["button", "APPLY", "mutating"], ["menuitem", "Delete Selected", "destructive"], ["button", "Add to cart", "mutating"], ["menuitem", "Send Invoice", "external"]])(
     "%s %s → %s", (role, name, risk) => expect(classifyRisk(el(role, name))).toBe(risk));

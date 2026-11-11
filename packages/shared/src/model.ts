@@ -110,7 +110,8 @@ export const Page = z.object({
   headings: z.array(z.string()),
   landmarks: z.array(z.string()), // e.g. ["navigation 'Main'", "main", "form 'New Opportunity'"]
   frames: z.array(z.array(FrameHop)), // every non-top frame path scanned on this page
-  discoveredVia: z.enum(["config-route", "link", "observed-navigation"]),
+  /** record-open: reached by clicking the first row of a list (record pages whose rows aren't links). */
+  discoveredVia: z.enum(["config-route", "link", "observed-navigation", "record-open"]),
   /** Other URL templates that redirect to this page (e.g. Salesforce /lightning/o/X/home → /lightning/o/X/list). */
   aliases: z.array(z.string()).default([]),
   /** How confident we are that all example URLs really are the same page. */

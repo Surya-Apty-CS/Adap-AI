@@ -11,7 +11,7 @@ import type { Expectation, InteractionObservation, Risk, UIElement, UserInteract
 import { targetFor, scanAllFrames, scanOptionsOf, settle, type FrameScan } from "./browser.js";
 import type { Scenario } from "./config.js";
 import { priorityTerms, resolveLinkTargets } from "./discover.js";
-import { classifyRisk, isFormOpener, isMenuFormOpener } from "./risk.js";
+import { classifyRisk, isEditOpener, isFormOpener, isMenuFormOpener } from "./risk.js";
 import { observed, type RunState, SessionExpiredError } from "./state.js";
 import { sanitizedUrl, toUrlTemplate } from "./url-template.js";
 import { appDateFormat, resolveValue } from "./values.js";
@@ -260,6 +260,8 @@ const KIND_ORDER: ProbeKind[] = ["opener", "reveal", "peek", "link", "other"];
  * applied or saved. Elements a previous run (--resume) already probed are skipped.
  */
 export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Promise<void> {
+  await openRecords(state, page, log);
+  if (state.sessionExpired) return;
   const pages = [...state.pages.values()].filter((p) => p.discoveredVia !== "observed-navigation" && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href));
   const appOrigin = new URL(state.config.baseUrl).origin;
   const known = new Set(pages.flatMap((p) => [p.urlTemplate, ...p.aliases]));
@@ -270,11 +272,12 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_probe-(\d+)$/.exec(i.id)?.[1] ?? 0)));
   const kindOf = (e: UIElement): ProbeKind | null => {
     // A dropdown's own arrow button duplicates the dropdown (peeked instead) and often times out.
-    if (/^dropdown trigger$/i.test(e.accessibleName.trim()) || (!e.accessibleName.trim() && e.role === "button")) return null;
+    // Unlabeled buttons are skipped unless they say they open a menu (an icon-only "+" or "⋮").
+    if (/^dropdown trigger$/i.test(e.accessibleName.trim()) || (!e.accessibleName.trim() && e.role === "button" && !("aria-haspopup" in e.aria) && !("aria-expanded" in e.aria))) return null;
     if (e.framePath.length || !e.state.enabled || e.context.landmark?.startsWith("navigation")) return null;
     if (isPeekable(e) && e.state.visible) return "peek";
     if (classifyRisk(e) !== "safe") return null;
-    if (isFormOpener(e.accessibleName) || isMenuFormOpener(e.role, e.accessibleName)) return "opener";
+    if (isFormOpener(e.accessibleName) || isMenuFormOpener(e.role, e.accessibleName) || isEditOpener(e.role, e.accessibleName)) return "opener";
     if (isReveal(e)) return "reveal";
     if (e.role === "link") { const t = templateOf(e.href); return t && !known.has(t) ? "link" : null; }
     return "other";
@@ -342,6 +345,72 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
     }
   }
   resolveLinkTargets(state);
+}
+
+/**
+ * Lists whose rows open a record by click (not by link) hide their record pages from the crawl. For every
+ * list page, click the first data row once and keep the page it opens (or the panel it shows) so record
+ * pages get explored too (Edit, tabs, "Add …" menus). The row's content is never recorded: the interaction
+ * is "first row of the list". Lists whose rows are links (already crawled) are skipped.
+ */
+async function openRecords(state: RunState, page: PwPage, log: Log): Promise<void> {
+  const lists = [...state.pages.values()].filter((p) => !p.urlTemplate.includes("{") && p.discoveredVia !== "record-open" && p.discoveredVia !== "observed-navigation"
+    && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href)
+    && !state.interactions.some((i) => i.pageId === p.id && i.targetQuery?.role === "row"));
+  let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_row-(\d+)$/.exec(i.id)?.[1] ?? 0)));
+  for (const pg of lists) {
+    try {
+      await page.goto(new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href, { waitUntil: "domcontentloaded" });
+      await settle(page, state.config.busySelectors);
+      if (state.isLoginUrl(page.url())) { state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return; }
+      // In the page: the first visible data row of a grid/table whose rows are not links; mark a cell to click.
+      const found = await page.evaluate(() => {
+        const vis = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
+        const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
+          vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && (r.textContent ?? "").trim().length > 0
+          && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
+        const row = rows[0];
+        if (!row) return "no-list";
+        if (row.querySelector("a[href]:not([href^='javascript']):not([href='#'])")) return "row-links";
+        const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => vis(c) && (c.textContent ?? "").trim() && !c.querySelector("input, button, [role=checkbox]"));
+        (cells[0] ?? row).setAttribute("data-adap-row", "1");
+        return "marked";
+      }).catch(() => "error");
+      if (found !== "marked") continue;
+      const obsId = state.newObservationId();
+      const urlBefore = page.url();
+      const before = await snapshot(state, page, obsId);
+      await page.locator("[data-adap-row]").first().click({ timeout: state.config.actionTimeoutMs });
+      await settle(page, state.config.busySelectors);
+      if (state.isLoginUrl(page.url())) { state.sessionExpired = true; return; }
+      const urlChanged = page.url().split("#")[0] !== urlBefore.split("#")[0];
+      const { page: target, isNew } = urlChanged ? state.pageFor(page.url(), "observed-navigation") : { page: pg, isNew: false };
+      if (urlChanged && isNew) target.discoveredVia = "record-open";
+      const after = await snapshot(state, page, obsId);
+      const id = `int_row-${++n}`;
+      state.interactions.push({ id, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
+        action: "click", risk: "safe", decision: "executed", decisionReason: "Opened the first record of the list (navigation only)." });
+      state.observations.push({
+        id: obsId, kind: "interaction", at: new Date().toISOString(), interactionId: id,
+        before: { pageId: pg.id, url: sanitizedUrl(urlBefore), urlTemplate: pg.urlTemplate, title: pg.title, visibleElementCount: before.visible.size },
+        after: { pageId: after.pageId, url: sanitizedUrl(page.url()), urlTemplate: after.urlTemplate, title: after.title, visibleElementCount: after.visible.size },
+        urlChanged, navigatedToPageId: after.pageId !== pg.id ? after.pageId : null,
+        newlyVisibleElementIds: after.pageId === pg.id ? [...after.visible].filter((x) => !before.visible.has(x)) : [],
+        newlyHiddenElementIds: [], validationMessages: [], outcome: "no-expectation", outcomeDetail: urlChanged ? "opened a record page" : "same page",
+      });
+      if (after.pageId !== pg.id && !pg.outgoingLinks.some((l) => l.toPageId === after.pageId && !l.viaElementId)) {
+        pg.outgoingLinks.push({ fromPageId: pg.id, toPageId: after.pageId, toUrlTemplate: after.urlTemplate, kind: "observed-navigation",
+          evidence: { provenance: "browser-observed", status: "verified", confidence: "high", observationIds: [obsId], note: "first row of the list clicked" } });
+      }
+      log(`  record ${pg.urlTemplate} → ${urlChanged ? after.urlTemplate : "(same page: panel)"}`);
+      state.onPageUpdated?.(pg.id);
+      if (after.pageId !== pg.id) state.onPageUpdated?.(after.pageId);
+    } catch (e) {
+      if (e instanceof SessionExpiredError || state.sessionExpired) { log("    ✗ session expired while opening records: stopping."); return; }
+      log(`    ✗  opening a record on ${pg.urlTemplate} failed, continuing: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
 }
 
 /** Re-open the panels/menus that revealed an element (clicks only, not recorded as interactions). */

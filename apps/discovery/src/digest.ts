@@ -95,8 +95,12 @@ export function pageDigest(src: DigestSource, pageId: string, opts: { includeNav
   const tried = src.interactions.filter((i) => i.pageId === pg.id && i.source === "safe-probe" && i.decision === "executed");
   if (!tried.length) out.push("- (nothing clicked on this page yet)");
   for (const i of tried) {
-    const e = i.targetElementId ? src.elements.get(i.targetElementId) : undefined;
     const o = obsByInt.get(i.id);
+    if (!i.targetElementId && i.targetQuery?.role === "row" && o) {
+      out.push(`- **first row of the list** (a record) → ${o.navigatedToPageId ? `opens ${tplById.get(o.navigatedToPageId)}` : `shows ${o.newlyVisibleElementIds.length} control(s) on this page`}`);
+      continue;
+    }
+    const e = i.targetElementId ? src.elements.get(i.targetElementId) : undefined;
     if (!e || !o) continue;
     const head = `- **${e.role} "${fieldLabel(e)}"** \`${e.id}\`${/options|peek/i.test(i.decisionReason) ? " (opened to read its options)" : ""}`;
     if (o.outcome === "error") { out.push(`${head} → failed: ${o.outcomeDetail.slice(0, 120)}`); continue; }

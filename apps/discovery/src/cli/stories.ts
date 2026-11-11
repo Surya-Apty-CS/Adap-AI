@@ -4,6 +4,7 @@
  *   put --file stories.json [--approve]   validate a story set, link steps to discovered elements, store in the DB
  *   approve [id …]                        approve drafts (all, or the given story ids)
  *   get [--out file.json] [--approved]    print or export the stored stories
+ *   coverage                              sections × create/view/edit/delete/find: discovered? story? approved?
  *
  * Stories are application information: they live in the database (app_stories), never in the repository.
  * Working files go in tenant-data/ (git-ignored).
@@ -12,6 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { StorySet } from "@adap/shared";
 import { appDigest, sourceOf } from "../digest.js";
+import { coverage, coverageTable, OPS } from "../coverage.js";
 import { linkStories } from "../stories-link.js";
 import { loadLatestRun } from "../store.js";
 
@@ -58,6 +60,20 @@ try {
     const out = opt("out");
     if (out) { mkdirSync(dirname(resolve(out)), { recursive: true }); writeFileSync(out, JSON.stringify(set, null, 2), { mode: 0o600 }); console.log(`Wrote ${out}. Keep it out of git.`); }
     else console.log(JSON.stringify(set, null, 2));
+  } else if (cmd === "coverage") {
+    const run = loadLatestRun(outDir, appId);
+    if (!run) throw new Error(`No run for ${appId} in ${outDir}. Run discovery first.`);
+    const stored = await withStore((s) => s.stories.get(tenant, appId, false));
+    const rows = coverage(run, stored.processes, stored.status);
+    const details = rows.map((r) => [`### ${r.name} (${r.template})`, ...OPS.map((op) => {
+      const c = r.cells[op];
+      return `- ${op}: ${c.detail}${c.stories.length ? ` · stories: ${c.stories.map((x) => `${x.id} (${x.status})`).join(", ")}` : ""}`;
+    })].join("\n")).join("\n\n");
+    const text = `# Coverage: ${appId}\n\n${coverageTable(rows)}\n\n## Details\n\n${details}\n`;
+    const file = join("tenant-data", tenant, appId, "COVERAGE.md");
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, text);
+    console.log(`${coverageTable(rows)}\n\nDetails: ${file}`);
   } else throw new Error(`Unknown command "${cmd}".`);
 } catch (e) {
   console.error((e as Error).message);

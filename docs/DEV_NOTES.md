@@ -513,3 +513,24 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Stories written from the digests (stored as drafts, tenant data):** 6 page stories and 8 process stories, every step linked to a discovered element and described in on-screen words. The receipt form and the field lists inside Filter/Sort are open questions until the next run.
 
 **Verification:** unit 163/163, e2e 20/20.
+
+---
+
+## 2026-11-11 — Whole-app coverage: sections × create / view / edit / delete / find
+
+**Product owner:** the sidebar has many sections (Activities, Contacts, Opportunities, …), each with create/read/update/delete operations; the tool must guide through everything.
+
+**Approach:** measure coverage as a matrix (each section's list page × create, view, edit, delete, find/filter) and make discovery reach every cell.
+
+| Gap | Cause | Fix |
+|---|---|---|
+| View/Edit/Delete never reached | Record pages open by clicking a list row (no link), so the crawl never sees them | `openRecords()`: before probing, click the first data row of every list once (navigation only; the row's content is never recorded: "first row of the list"); the record page is registered (`discoveredVia: "record-open"`) and probed like other pages; a "pick a record" nav edge links list → record |
+| Edit never opened | "Edit" classified mutating (unknown button) | `isEditOpener`: Edit opens a form or edit mode; nothing changes until Save, which stays protected |
+| App-wide "New" menu (New Appointment … New Misc. Invoice) not opened | Items hidden until a menu opens; icon-only trigger buttons were skipped | Unlabeled buttons are probed when they declare a popup (`aria-haspopup` / `aria-expanded`); menu items are followed from their trigger |
+| No way to see what's covered | — | `pnpm stories coverage --tenant --app`: matrix with ✅ approved / 📝 draft / 👀 discovered without story / · not reached / – n/a, plus details per cell (`tenant-data/<tenant>/<app>/COVERAGE.md`, git-ignored) |
+
+**Delete:** never clicked by discovery. Delete stories are written from the control's label and position; the confirmation step stays an open question unless an approved sandbox scenario deletes a record the tool created ("Adap Test …").
+
+**State before the next run (customer sandbox):** 120 cells; 25 draft stories, 6 discovered without a story, 89 not reached (mostly view/edit on record pages and the New-menu forms).
+
+**Verification:** unit 166/166, e2e 20/20. The row-opening step is exercised only by a real app whose rows aren't links (the demo's rows are links).
