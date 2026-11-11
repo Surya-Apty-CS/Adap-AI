@@ -84,6 +84,7 @@ export async function discoverPages(state: RunState, page: PwPage, log: (s: stri
     state.observations.push({ id: obsId, kind: "page-scan", at: new Date().toISOString(), pageId: pg.id, url: pg.exampleUrls.at(-1)!, elementIds: ids, frameCount: scans.length, reloadCheck: false, notes });
     pg.scanObservationIds.push(obsId);
     log(`  scanned ${pg.urlTemplate} (${ids.length} elements, ${scans.length} frame(s))`);
+    state.onPageUpdated?.(pg.id);
 
     if (count === 0) {
       firstExampleIds.set(pg.id, new Set(ids));

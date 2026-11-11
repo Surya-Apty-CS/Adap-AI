@@ -31,6 +31,8 @@ export class RunState {
   acceptNextDialog = false;
   /** Set when the app redirected to its login page mid-run; later phases are skipped. */
   sessionExpired = false;
+  /** Called whenever a page's knowledge changes (scanned, or a probe on it finished): live digests. */
+  onPageUpdated: ((pageId: string) => void) | null = null;
   /** Pages the previous run already had (--resume): the crawl is skipped for them. */
   resumedFrom: string | null = null;
 
@@ -123,7 +125,13 @@ export class RunState {
     const page = this.pages.get(pageId)!;
     const { ids, visible, raw } = this.identify(pageId, scans);
     for (const id of ids) {
-      if (this.elements.has(id)) continue;
+      const known = this.elements.get(id);
+      if (known) {
+        // Options often render only once a dropdown is open: keep the richest list seen.
+        const o = raw.get(id)!.raw.options;
+        if (o && o.length > (known.options?.length ?? 0)) known.options = o;
+        continue;
+      }
       const { raw: r, fs } = raw.get(id)!;
       const ranked = [...r.candidates].sort((a, b) => {
         const good = (c: typeof a) => (c.unique && c.resolvesToTarget ? 0 : 1);
@@ -144,7 +152,7 @@ export class RunState {
         id, pageId, framePath: fs.framePath, tag: r.tag, role: r.role, accessibleName: r.accessibleName, nameSource: r.nameSource,
         ...(r.inputType ? { inputType: r.inputType } : {}), aria: r.aria, stableAttributes: r.stableAttributes,
         unstableAttributes: r.unstableAttributes, ...(r.href ? { href: r.href } : {}), context: r.context, state: r.state,
-        sensitive: r.sensitive, selectorIds, evidence,
+        sensitive: r.sensitive, ...(r.options ? { options: r.options } : {}), selectorIds, evidence,
       });
       page.elementIds.push(id);
     }

@@ -88,7 +88,9 @@ async function verify(page: PwPage, exp: Expectation | undefined, after: Snapsho
 /** Perform one interaction on the current page and record everything about it. */
 async function act(
   state: RunState, page: PwPage, log: Log,
-  spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix" }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string } },
+  spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix" }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string };
+    /** Probe only: open a dropdown to read its options (nothing typed or selected), then press Escape. */
+    peek?: boolean },
   index: number,
 ): Promise<InteractionObservation> {
   // One observation ID per interaction; elements first seen in either snapshot cite it.
@@ -107,7 +109,9 @@ async function act(
     el = findByQuery(state, before.pageId, before.ids, spec.query);
   }
   const risk: Risk = el ? classifyRisk(el) : "mutating";
-  const decision = el ? policy(state.config.environment, risk, spec.source, spec.approved, spec.owned)
+  const peekOk = !!el && spec.peek === true && spec.source === "safe-probe" && risk === "input" && isPeekable(el);
+  const decision = peekOk ? { run: true, decision: "executed" as const, reason: "Opened to read its options; nothing typed or selected (Escape closes it)." }
+    : el ? policy(state.config.environment, risk, spec.source, spec.approved, spec.owned)
     : { run: false, decision: "skipped-target-not-found" as const, reason: `No element with role '${spec.query?.role}' and name '${spec.query?.name}' on ${before.urlTemplate}.` };
   const interaction: UserInteraction = {
     id: `int_${spec.scenarioId ?? "probe"}-${index}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
@@ -177,6 +181,7 @@ async function act(
   }
 
   const after = await snapshot(state, page, obsId);
+  if (peekOk) await page.keyboard.press("Escape").catch(() => {});
   const urlChanged = page.url() !== urlBefore;
   const samePage = after.pageId === before.pageId;
   const alerts = [...new Set(after.scans.flatMap((s) => s.scan.alerts))];
@@ -193,6 +198,7 @@ async function act(
     outcomeDetail: detail + (status.length ? ` Status messages: ${status.map((s) => `"${s}"`).join(", ")}.` : ""),
   };
   state.observations.push(obs);
+  state.onPageUpdated?.(before.pageId);
   if (!samePage) {
     const from = state.pages.get(before.pageId)!;
     if (!from.outgoingLinks.some((l) => l.kind === "observed-navigation" && l.viaElementId === el.id && l.toPageId === after.pageId)) {
@@ -228,11 +234,23 @@ async function pickOption(page: PwPage, value: string, timeout: number): Promise
   throw new Error(`No option matching "${value}" appeared within ${timeout} ms.`);
 }
 
+/** Custom dropdowns whose options can be read by opening them (native <select> options are read without clicking). */
+export const isPeekable = (e: UIElement) => ["combobox", "listbox"].includes(e.role) && e.tag !== "select" && !e.sensitive && e.state.enabled;
+/** Controls that only reveal UI: filter / sort / column panels, menus, tabs, disclosures. */
+const REVEAL_NAME = /^(filters?|add filter|sort|display|group|columns?|options|more|view|show|advanced|customi[sz]e|actions?|bulk actions)\b/i;
+const isReveal = (e: UIElement) => classifyRisk(e) === "safe" && e.role !== "link" &&
+  ("aria-haspopup" in e.aria || "aria-expanded" in e.aria || e.role === "tab" || REVEAL_NAME.test(e.accessibleName.trim()));
+
+type ProbeKind = "opener" | "reveal" | "peek" | "link" | "other";
+const KIND_ORDER: ProbeKind[] = ["opener", "reveal", "peek", "link", "other"];
+
 /**
- * Safe probes across the scanned pages, in one app-wide order: "New …" form openers first (they reveal
- * use cases), pages the documents talk about before others; then other safe elements. Links to pages the
- * crawl already scanned are skipped (they add nothing). Elements a previous run (--resume) already
- * probed are skipped too, so each run continues where the last one stopped.
+ * Safe probes across the scanned pages, app-wide order: "New …" form openers first (they reveal use cases),
+ * then UI reveals (filter / sort / menu panels, tabs), then dropdown peeks (read the options), then links to
+ * pages not scanned yet. Pages the documents talk about go first within each kind. What a reveal or a form
+ * opener shows is explored further (`revealDepth` levels): the parent clicks are replayed, then the child
+ * is probed, e.g. Filter → Add Filter → the field dropdown's options. Nothing is ever typed, selected,
+ * applied or saved. Elements a previous run (--resume) already probed are skipped.
  */
 export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Promise<void> {
   const pages = [...state.pages.values()].filter((p) => p.discoveredVia !== "observed-navigation" && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href));
@@ -243,6 +261,15 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   const pagePriority = (p: (typeof pages)[number]) => terms.filter((t) => `${p.urlTemplate.replace(/[\/_-]+/g, " ")} ${p.title} ${p.headings.join(" ")}`.toLowerCase().includes(t)).length;
   const tried = new Set(state.interactions.filter((i) => i.source === "safe-probe" && i.targetElementId).map((i) => i.targetElementId!));
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_probe-(\d+)$/.exec(i.id)?.[1] ?? 0)));
+  const kindOf = (e: UIElement): ProbeKind | null => {
+    if (e.framePath.length || !e.state.enabled || e.context.landmark?.startsWith("navigation")) return null;
+    if (isPeekable(e) && e.state.visible) return "peek";
+    if (classifyRisk(e) !== "safe") return null;
+    if (isFormOpener(e.accessibleName)) return "opener";
+    if (isReveal(e)) return "reveal";
+    if (e.role === "link") { const t = templateOf(e.href); return t && !known.has(t) ? "link" : null; }
+    return "other";
+  };
 
   // Refusals are recorded without opening anything: the element and its risk are already known.
   for (const pg of pages) {
@@ -254,37 +281,70 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
     }
   }
 
-  type Cand = { pg: (typeof pages)[number]; el: UIElement; opener: boolean; prio: number };
-  const cands: Cand[] = [];
+  type Cand = { pg: (typeof pages)[number]; el: UIElement; kind: ProbeKind; prio: number; path: string[] };
+  const budget = new Map<string, { main: number; reveal: number }>();
+  const spend = (pageId: string, kind: ProbeKind) => {
+    const b = budget.get(pageId)!;
+    const reveal = kind === "reveal" || kind === "peek";
+    if (reveal ? b.reveal <= 0 : b.main <= 0) return false;
+    if (reveal) b.reveal--; else b.main--;
+    return true;
+  };
+  const queue: Cand[] = [];
   for (const pg of pages) {
-    const prio = pagePriority(pg);
-    const els = pg.elementIds.map((id) => state.elements.get(id)!).filter((e) =>
-      e.state.enabled && e.state.visible && e.framePath.length === 0 && !e.context.landmark?.startsWith("navigation") &&
-      classifyRisk(e) === "safe" && !tried.has(e.id) &&
-      // Links: only in-app ones to pages the crawl hasn't scanned.
-      (e.role !== "link" || (!!templateOf(e.href) && !known.has(templateOf(e.href)!))));
     const done = state.interactions.filter((i) => i.source === "safe-probe" && i.pageId === pg.id && i.decision === "executed").length;
-    els.sort((a, b) => Number(isFormOpener(b.accessibleName)) - Number(isFormOpener(a.accessibleName)));
-    for (const el of els.slice(0, Math.max(0, state.config.maxSafeProbesPerPage - done))) cands.push({ pg, el, opener: isFormOpener(el.accessibleName), prio });
+    budget.set(pg.id, { main: Math.max(0, state.config.maxSafeProbesPerPage - done), reveal: state.config.maxRevealProbesPerPage });
+    const prio = pagePriority(pg);
+    for (const id of pg.elementIds) {
+      const el = state.elements.get(id)!;
+      const kind = !tried.has(id) && el.state.visible ? kindOf(el) : null;
+      if (kind) queue.push({ pg, el, kind, prio, path: [] });
+    }
   }
-  cands.sort((a, b) => Number(b.opener) - Number(a.opener) || b.prio - a.prio);
-  log(`  ${cands.length} probe(s) to run (${cands.filter((c) => c.opener).length} "New …" form openers first)`);
+  queue.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || b.prio - a.prio);
+  log(`  ${queue.length} probe candidate(s): ${KIND_ORDER.map((k) => `${queue.filter((c) => c.kind === k).length} ${k}`).join(", ")}`);
 
-  for (const { pg, el } of cands) {
-    const url = new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
+  while (queue.length) {
+    const c = queue.shift()!;
+    if (tried.has(c.el.id) || !spend(c.pg.id, c.kind)) continue;
+    tried.add(c.el.id);
+    const url = new URL(c.pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
     try {
       await page.goto(url, { waitUntil: "domcontentloaded" });
-      log(`  probe ${pg.urlTemplate} → "${el.accessibleName}"`);
-      await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: el.id }, ++n);
+      if (c.path.length && !(await replay(state, page, c.path))) { log(`  skip "${c.el.accessibleName}": couldn't reopen what revealed it`); continue; }
+      const via = c.path.map((id) => `"${state.elements.get(id)?.accessibleName}"`).join(" → ");
+      log(`  probe ${c.pg.urlTemplate} → ${via ? `${via} → ` : ""}${c.kind} "${c.el.accessibleName}"`);
+      const o = await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: c.el.id, peek: c.kind === "peek" }, ++n);
+      // Drill down: explore what this click revealed on the same page (panels, menus, form dropdowns).
+      const revealed = o.outcome !== "error" && o.outcome !== "not-executed" && !o.navigatedToPageId ? o.newlyVisibleElementIds : [];
+      if (revealed.length && c.path.length < state.config.revealDepth && c.kind !== "peek") {
+        const children = revealed.map((id) => state.elements.get(id)!).filter((e) => e && !tried.has(e.id))
+          .map((e) => ({ e, kind: c.kind === "opener" ? (isPeekable(e) ? "peek" as const : null) : kindOf(e) }))
+          .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek"));
+        queue.unshift(...children.map(({ e, kind }) => ({ pg: c.pg, el: e, kind, prio: c.prio, path: [...c.path, c.el.id] })));
+      }
     } catch (e) {
       if (e instanceof SessionExpiredError || state.sessionExpired) {
         log(`    ✗ session expired during probes: stopping and keeping what was collected. Log in again and run with --resume to continue.`);
         break;
       }
-      log(`    ✗  probe on "${el.accessibleName}" failed, continuing: ${(e as Error).message.split("\n")[0]}`);
+      log(`    ✗  probe on "${c.el.accessibleName}" failed, continuing: ${(e as Error).message.split("\n")[0]}`);
     }
   }
   resolveLinkTargets(state);
+}
+
+/** Re-open the panels/menus that revealed an element (clicks only, not recorded as interactions). */
+async function replay(state: RunState, page: PwPage, path: string[]): Promise<boolean> {
+  await settle(page, state.config.busySelectors);
+  for (const id of path) {
+    const el = state.elements.get(id);
+    const t = el ? await targetFor(page, el, [...state.selectors.values()]) : null;
+    if (!t) return false;
+    await t.target.click({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+    await settle(page, state.config.busySelectors);
+  }
+  return true;
 }
 
 /** A risky element the probes deliberately did not click, so the story can list what was NOT tried. */

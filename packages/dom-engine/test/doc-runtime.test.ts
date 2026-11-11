@@ -96,3 +96,25 @@ describe("placeholder-named controls (dropdowns named only by their placeholder)
     expect(new LabelIndex(document).find({ label: "Contact Type" })?.getAttribute("data-t")).toBe("ct");
   });
 });
+
+describe("finding an element from a human description (stories, no selectors)", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <section aria-label="Contacts"><h2>Contacts</h2><button id="a">New</button></section>
+      <section aria-label="Invoices"><h2>Invoices</h2><button id="b">New</button><a href="#" id="c">Filters</a></section>
+      <div role="dialog" aria-label="Filter"><label for="f">Field</label><select id="f"><option>Status</option></select>
+        <button id="add1">Add Filter</button></div>`;
+  });
+  it("tells two identical labels apart by screen area", () => {
+    const idx = new LabelIndex(document);
+    expect(idx.locate({ label: "New", role: "button", area: "Invoices" })?.id).toBe("b");
+    expect(idx.locate({ label: "New", role: "button", area: "Contacts" })?.id).toBe("a");
+    expect(idx.locate({ label: "New", role: "button", nth: 2 })?.id).toBe("b");
+  });
+  it("tolerates a renamed label and a different role a person would call the same", () => {
+    const idx = new LabelIndex(document);
+    expect(idx.locate({ label: "Filter", role: "button" })?.id).toBe("c"); // "Filters" link
+    expect(idx.locate({ label: "Field", role: "combobox", area: "Filter" })?.id).toBe("f");
+    expect(idx.locate({ label: "Nothing like it" })).toBeNull();
+  });
+});

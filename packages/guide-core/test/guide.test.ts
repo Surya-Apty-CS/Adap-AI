@@ -1,8 +1,8 @@
 /** Guide core: intent → process, planning from any page, three-part answers (demo knowledge pack fixture). */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { KnowledgePack } from "@adap/shared";
-import { answerQuestion, matchIntent, planToPage, planWorkflow, plain } from "../src/index.js";
+import { KnowledgePack, StorySet } from "@adap/shared";
+import { answerQuestion, applyStories, matchIntent, planToPage, planWorkflow, plain } from "../src/index.js";
 
 const pack = KnowledgePack.parse(JSON.parse(readFileSync(new URL("./fixtures/demo-knowledge.json", import.meta.url), "utf8")));
 const O = pack.origin;
@@ -174,5 +174,36 @@ describe("pages by name, and create questions without a learned form", () => {
     const a = answerQuestion(withWidgets, "take me to widget receipts", at("/settings"));
     expect(a.navigate).toMatchObject({ label: "Widget Receipts", pageOnly: true, url: `${O}/widgets/receipts` });
     expect(a.explanation.text).toBe("Opening **Widget Receipts**.");
+  });
+});
+
+describe("stories become guides with human targets", () => {
+  const set = StorySet.parse({
+    appId: pack.appId,
+    pages: [{ template: "/contacts", name: "People", purpose: "Everyone you deal with.", areas: [{ name: "List", purpose: "", controls: [{ label: "Export", role: "button", meaning: "Download the list." }] }] }],
+    processes: [{
+      id: "create-contact", title: "Create Contact", summary: "Add a person.", description: "From the Contacts page.", startPage: "/contacts",
+      verbs: ["add", "create"], aliases: ["add a contact"],
+      steps: [
+        { id: "1", say: "Click **New Contact**.", action: "click", target: { label: "New Contact", role: "button" }, expect: "A form opens." },
+        { id: "2", say: "Choose the **Contact Type**.", action: "select", target: { label: "Contact Type" }, options: ["Customer", "Billing"], repeatable: false },
+        { id: "3", say: "Review it.", action: "read" },
+      ],
+      outcome: "Saved.", confidence: "high",
+    }],
+  });
+  const withStories = applyStories(pack, set);
+  it("replaces the discovered guide with the same title and keeps descriptions on every step", () => {
+    const p = withStories.processes.filter((x) => x.title === "Create Contact");
+    expect(p).toHaveLength(1);
+    expect(p[0]!.source).toBe("story");
+    expect(p[0]!.steps.map((s) => s.completion.kind)).toEqual(["click", "value", "manual"]);
+    expect(p[0]!.steps[1]!.detail).toContain("Options: Customer, Billing.");
+    const wf = planWorkflow(withStories, "create-contact", at("/settings"));
+    expect(wf.steps.at(-3)?.target).toMatchObject({ label: "New Contact", role: "button" });
+  });
+  it("names and describes pages, and indexes described controls", () => {
+    expect(withStories.pages.find((x) => x.template === "/contacts")).toMatchObject({ purpose: "Everyone you deal with.", names: expect.arrayContaining(["People"]) });
+    expect(answerQuestion(withStories, "where is export", at("/")).navigate).toMatchObject({ label: "Export", targetTemplate: "/contacts" });
   });
 });

@@ -22,10 +22,26 @@ export const ElementRef = z.object({
 export type ElementRef = z.infer<typeof ElementRef>;
 
 export const Completion = z.object({
-  /** click: the element was clicked. value: the field now has a value. url: the page moved to urlTemplate. */
-  kind: z.enum(["click", "value", "url"]),
+  /** click: the element was clicked. value: the field now has a value. url: the page moved to urlTemplate. manual: the user presses Done. */
+  kind: z.enum(["click", "value", "url", "manual"]),
   urlTemplate: z.string().optional(),
 });
+
+/**
+ * Human description of a step's target (from a story). Used when selectors are missing or no longer
+ * match: the extension finds the element by label, role, screen area and nearby text.
+ */
+const StepStoryFields = {
+  target: z.object({
+    label: z.string(), role: z.string().optional(), area: z.string().optional(), near: z.string().optional(),
+    match: z.enum(["exact", "prefix", "contains"]).default("exact"), nth: z.number().int().min(1).optional(),
+  }).optional(),
+  /** What the user sees after the step. */
+  expect: z.string().optional(),
+  options: z.array(z.string()).optional(),
+  repeatable: z.boolean().optional(),
+  optional: z.boolean().optional(),
+};
 
 export const GuideStepTemplate = z.object({
   id: z.string(),
@@ -46,6 +62,7 @@ export const GuideStepTemplate = z.object({
   /** choose-record: the page template a record link leads to. */
   recordLinkTemplate: z.string().optional(),
   status: VerificationStatus,
+  ...StepStoryFields,
 });
 export type GuideStepTemplate = z.infer<typeof GuideStepTemplate>;
 
@@ -69,7 +86,7 @@ export const ProcessGuide = z.object({
    * observed-scenario: executed end to end by an approved scenario (verified).
    * discovered: proposed from the app's structure (a "New …" form found by discovery), not executed.
    */
-  source: z.enum(["observed-scenario", "discovered", "ai-suggested"]),
+  source: z.enum(["observed-scenario", "discovered", "ai-suggested", "story"]),
   textSource: z.enum(["catalog", "draft", "generated"]),
 });
 export type ProcessGuide = z.infer<typeof ProcessGuide>;
@@ -274,6 +291,7 @@ export const WorkflowStep = z.object({
   url: z.string().optional(),
   /** choose-record: links leading to this template count as "a record". */
   recordLinkTemplate: z.string().optional(),
+  ...StepStoryFields,
 });
 export type WorkflowStep = z.infer<typeof WorkflowStep>;
 

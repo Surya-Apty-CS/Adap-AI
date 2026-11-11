@@ -53,8 +53,10 @@ try {
   if (only) config.scenarios = config.scenarios.filter((s) => only.split(",").includes(s.id));
   console.log(`Config: ${configName} → ${config.baseUrl} (${config.environment})`);
   const resumeFrom = flag("resume") ? loadLatestRun(outDir, config.appId) : null;
+  // Page digests for story writing: tenant apps under the git-ignored tenant-data/, the demo under output/.
+  const digestDir = flag("no-digest") ? null : resolved.isDemo ? resolve(outDir, config.appId, "digests") : resolve("tenant-data", resolved.tenant!, config.appId, "digests");
   if (flag("resume") && !resumeFrom) console.log(`No previous run in ${outDir}/${config.appId}/latest: running from scratch.`);
-  const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, { headed: flag("headed"), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom });
+  const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, { headed: flag("headed"), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir });
   const dir = saveRun(outDir, run, story, report, knowledge);
   // Database configured: store the knowledge as a new version for the tenant (--tenant, default "local").
   if (process.env.DATABASE_URL) {

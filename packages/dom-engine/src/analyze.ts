@@ -68,6 +68,22 @@ function contextOf(el: Element): RawElement["context"] {
   return ctx;
 }
 
+/** Option labels a control offers: <select> options, or the listbox it controls/owns (when rendered). */
+function optionsOf(el: Element): string[] | undefined {
+  const texts: string[] = [];
+  const push = (t: string | null | undefined) => { const c = clean(t, 60); if (c && !texts.includes(c) && texts.length < 40) texts.push(c); };
+  if (el instanceof HTMLSelectElement) {
+    for (const o of Array.from(el.options)) push(o.label || o.textContent);
+  } else {
+    const ids = [el.getAttribute("aria-controls"), el.getAttribute("aria-owns")].join(" ").split(/\s+/).filter(Boolean);
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const lists = ids.map((id) => { try { return root.querySelector?.(`[id="${id.replace(/"/g, '\\"')}"]`) ?? null; } catch { return null; } }).filter((x): x is Element => !!x);
+    if (roleOf(el) === "listbox") lists.push(el);
+    for (const l of lists) for (const o of Array.from(l.querySelectorAll('[role="option"], option'))) push(o.textContent);
+  }
+  return texts.length ? texts : undefined;
+}
+
 function hasValue(el: Element, sensitive: boolean): boolean | null {
   if (sensitive) return null; // don't even look
   if (el instanceof HTMLInputElement) {
@@ -171,6 +187,7 @@ export function scanDocument(doc: Document = document, opts: ScanOptions = {}): 
         hasValue: hasValue(el, sensitive),
       },
       sensitive,
+      ...(!sensitive && ["combobox", "listbox"].includes(role) ? (() => { const o = optionsOf(el); return o ? { options: o } : {}; })() : {}),
       signature: "",
       candidates: buildCandidates(el, role, name, doc, index, opts, q),
     };

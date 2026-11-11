@@ -1,5 +1,7 @@
 /** The whole Milestone 1 pipeline as one function (used by the CLI and the e2e test). */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { appDigest, globalControls, pageDigest, type DigestSource } from "./digest.js";
 import { chromium } from "playwright";
 import type { ApplicationStory, DiscoveryRun, ValidationReport } from "@adap/shared";
 import type { DiscoveryConfig } from "./config.js";
@@ -17,10 +19,23 @@ export interface PipelineResult { run: DiscoveryRun; story: ApplicationStory; re
 
 export async function runPipeline(
   config: DiscoveryConfig,
-  opts: { headed?: boolean; ai?: AiStoryProvider | null; log?: (s: string) => void; scenariosOnly?: boolean; skipScenarios?: boolean; resumeFrom?: DiscoveryRun | null } = {},
+  opts: { headed?: boolean; ai?: AiStoryProvider | null; log?: (s: string) => void; scenariosOnly?: boolean; skipScenarios?: boolean; resumeFrom?: DiscoveryRun | null;
+    /** Write a readable digest per page here while discovery runs (for whoever writes the stories). */
+    digestDir?: string | null } = {},
 ): Promise<PipelineResult> {
   const log = opts.log ?? (() => {});
   const state = new RunState(config);
+  const live = (): DigestSource => ({ pages: [...state.pages.values()], elements: state.elements, interactions: state.interactions, observations: state.observations });
+  if (opts.digestDir) {
+    mkdirSync(opts.digestDir, { recursive: true, mode: 0o700 });
+    const dir = opts.digestDir;
+    state.onPageUpdated = (pageId) => {
+      const pg = state.pages.get(pageId);
+      if (!pg?.urlTemplate.startsWith("/") || state.isLoginUrl(new URL(pg.urlTemplate, config.baseUrl).href)) return;
+      const f = `${pg.urlTemplate.replace(/^\//, "").replace(/[{}]/g, "").replace(/[^a-z0-9]+/gi, "_") || "root"}.md`;
+      try { writeFileSync(join(dir, f), pageDigest(live(), pageId, { global: globalControls(live()) })); } catch { /* a digest must never break discovery */ }
+    };
+  }
   if (opts.resumeFrom) {
     state.seed(opts.resumeFrom);
     state.resumedFrom = opts.resumeFrom.runId;
@@ -84,6 +99,12 @@ export async function runPipeline(
     await browser.close();
   }
 
+  if (opts.digestDir) {
+    const d = appDigest(live());
+    for (const p of d.pages) writeFileSync(join(opts.digestDir, p.file), p.text);
+    writeFileSync(join(opts.digestDir, "INDEX.md"), d.index);
+    log(`  page digests: ${opts.digestDir} (${d.pages.length} pages)`);
+  }
   log("4/4 Generating story");
   const run = state.toRun();
   const input: StoryInput = { run, scenarios: config.scenarios.map(({ id, title, approved, startPath, purpose }) => ({ id, title, approved, startPath, purpose })) };

@@ -98,6 +98,8 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
     instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}), pageTemplate: s.pageTemplate,
     required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
     ...(s.recordLinkTemplate ? { recordLinkTemplate: s.recordLinkTemplate } : {}),
+    ...(s.target ? { target: s.target } : {}), ...(s.expect ? { expect: s.expect } : {}), ...(s.options ? { options: s.options } : {}),
+    ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
   }));
   const target = remaining[0]!.pageTemplate;
   if (cur === target) return { ...base, steps: processSteps, complete: false, notes };

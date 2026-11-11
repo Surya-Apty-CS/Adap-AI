@@ -160,6 +160,8 @@ export const UIElement = z.object({
     hasValue: z.boolean().nullable(), // null for sensitive fields: we don't even look
   }),
   sensitive: z.boolean(), // password/token/payment-like field: name kept, value never read
+  /** Choices the control offers (select options, a controlled listbox's options): UI labels only. */
+  options: z.array(z.string()).optional(),
   selectorIds: z.array(SelectorId),
   evidence: Evidence,
 });

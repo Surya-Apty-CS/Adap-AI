@@ -45,6 +45,8 @@ export interface RawElement {
   };
   state: { visible: boolean; enabled: boolean; required: boolean; readonly: boolean; hasValue: boolean | null };
   sensitive: boolean;
+  /** Choices the control offers (native <select> options, or the options of the listbox it controls). UI text, max 40. */
+  options?: string[];
   /** Identity signature: role, name, stable key, context. Excludes state and selectors. */
   signature: string;
   candidates: RawSelectorCandidate[];

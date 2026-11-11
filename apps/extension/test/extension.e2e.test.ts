@@ -16,12 +16,32 @@ import { buildExtension } from "../build.js";
 
 let demo: DemoServer, answers: AnswerServer, ctx: BrowserContext, sw: Worker;
 
+const CONTACT_STORY = {
+  appId: "app_demo-crm",
+  pages: [{ template: "/contacts", name: "Contacts", purpose: "Everyone you deal with at your customers.", areas: [] }],
+  processes: [{
+    id: "add-contact-story", title: "Add a contact", summary: "Add a person to the contact list.",
+    description: "Contacts are added from the Contacts page with the New Contact form.",
+    aliases: ["add a contact", "new contact person"], verbs: ["add", "create", "new"], startPage: "/contacts",
+    steps: [
+      { id: "1", say: "Click **New Contact** above the list.", action: "click", target: { label: "New Contact", role: "button", area: "Contacts" }, expect: "The New Contact form opens." },
+      { id: "2", say: "Enter the **First Name**.", action: "fill", target: { label: "First Name", role: "textbox", area: "New Contact" } },
+      { id: "3", say: "Enter the **Last Name**.", action: "fill", target: { label: "Last Name", role: "textbox", area: "New Contact" } },
+      { id: "4", say: "Choose the **Contact Type**.", action: "select", target: { label: "Contact Type", role: "combobox", area: "New Contact" }, options: ["Customer", "Billing", "Employee"] },
+      { id: "5", say: "Check the details, then press Done.", action: "read" },
+    ],
+    outcome: "The contact appears in the list.", frequency: "repeatable", confidence: "high",
+  }],
+};
+
 beforeAll(async () => {
   demo = await startDemoServer(4340);
   const { knowledge } = await runPipeline(demoConfig(demo.baseUrl), { ai: null });
   const out = mkdtempSync(join(tmpdir(), "adap-k-"));
   mkdirSync(join(out, knowledge.appId, "latest"), { recursive: true });
   writeFileSync(join(out, knowledge.appId, "latest", "knowledge.json"), JSON.stringify(knowledge));
+  // A story written in on-screen words only: no element IDs, no selectors (dev mode reads stories.json).
+  writeFileSync(join(out, knowledge.appId, "latest", "stories.json"), JSON.stringify(CONTACT_STORY));
   answers = await startAnswerServer({ port: 4501, outDir: out, ai: null });
   const dist = await buildExtension();
   ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "adap-profile-")), {
@@ -217,3 +237,36 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await page.close();
   });
 });
+
+describe("stories: guidance from on-screen words when no selector exists", () => {
+  const anchored = (page: Page) => page.locator("#adap-guide-root").getAttribute("data-anchored").catch(() => null);
+  it("finds each element by label, role and screen area, and completes the guide", async () => {
+    const { page, tabId } = await openTab("/contacts");
+    const a = await sw.evaluate(([id, q]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, q), [tabId, "how do I add a contact"] as [number, string]);
+    expect(a.matched?.processId).toBe("add-contact-story");
+    await start(tabId, "add-contact-story");
+
+    await expectBalloon(page, "Click New Contact above the list");
+    await expect.poll(() => anchored(page)).toBe("true"); // found without any selector
+    await page.getByRole("button", { name: "New Contact" }).click();
+
+    await expectBalloon(page, "Enter the First Name");
+    await expect.poll(() => anchored(page)).toBe("true");
+    await page.getByLabel("First Name").fill("Dana");
+    await page.getByLabel("Last Name").focus();
+
+    await expectBalloon(page, "Enter the Last Name");
+    await page.getByLabel("Last Name").fill("Lee");
+    await page.getByLabel("Contact Type").focus();
+
+    await expectBalloon(page, "Choose the Contact Type");
+    expect(await page.locator('[id="adap-guide-root"] [data-adap-card]').innerText()).toContain("Customer, Billing, Employee");
+    await page.getByLabel("Contact Type").selectOption("Billing");
+
+    await expectBalloon(page, "Check the details");
+    await page.locator('[id="adap-guide-root"] button[data-act="done"]').click();
+    await expect.poll(async () => (await session(tabId))?.status, { timeout: 15_000 }).toBe("complete");
+    await page.close();
+  });
+});
+

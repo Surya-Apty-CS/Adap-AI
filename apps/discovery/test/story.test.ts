@@ -94,3 +94,19 @@ describe("story validation", () => {
     expect(report.issues.some((i) => i.message.includes("Baseline contains an AI claim"))).toBe(true);
   });
 });
+
+describe("linking stories to discovered elements", () => {
+  it("adds selectors and a description from the element, and rejects steps with no target", async () => {
+    const { linkStories } = await import("../src/stories-link.js");
+    const { StorySet } = await import("@adap/shared");
+    const run = fixtureInput().run;
+    const set = StorySet.parse({ appId: run.application.id, processes: [{ id: "make-thing", title: "Make a thing", summary: "", description: "", startPage: "/things/new",
+      steps: [{ id: "1", say: "Enter the **Name**.", action: "fill", elementId: "el_name" }, { id: "2", say: "Click it.", action: "click" }, { id: "3", say: "x", action: "click", elementId: "el_gone", target: { label: "Gone" } }],
+      outcome: "", confidence: "low" }] });
+    const r = linkStories(set, run);
+    expect(r.set.processes[0]!.steps[0]!.target).toMatchObject({ label: "Name", role: "textbox" });
+    expect(r.set.processes[0]!.steps[0]!.element?.elementId).toBe("el_name");
+    expect(r.errors).toEqual(["make-thing/2: needs a target (label + role) or an elementId"]);
+    expect(r.warnings.some((w) => w.includes("el_gone"))).toBe(true);
+  });
+});

@@ -3,7 +3,7 @@
  *   1. Am I the frame this step lives in?  2. Find the element with the stored selectors.
  *   3. Already filled? → auto-skip.        4. Show the balloon.  5. Detect completion → tell background.
  */
-import { resolveOne, walkDeep } from "@adap/dom-engine";
+import { LabelIndex, resolveOne, walkDeep } from "@adap/dom-engine";
 import type { WorkflowStep } from "@adap/shared";
 import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { ToBackground, ToContent } from "./messages.js";
@@ -24,6 +24,8 @@ function clear(): void {
 }
 
 function frameMatches(step: WorkflowStep): boolean {
+  // Described only (a story step without a discovered element): any frame may find it.
+  if (!step.element && step.target) return true;
   const path = step.element?.framePath ?? [];
   if (path.length === 0) return window.top === window;
   const hop = path.at(-1)!;
@@ -37,8 +39,19 @@ const visible = (el: Element) => {
   return r.width > 0 && r.height > 0;
 };
 
-/** Try the stored selectors in rank order (spec semantics). */
+/**
+ * Stored selectors in rank order (spec semantics); when none matches, the step's human description
+ * (label, role, screen area, nearby text). Returns how it was found, so the balloon can say so.
+ */
 function findElement(step: WorkflowStep): Element | null {
+  const bySelector = findBySelectors(step);
+  if (bySelector) return bySelector;
+  if (!step.target) return null;
+  const el = new LabelIndex(document).locate(step.target);
+  return el && visible(el) ? el : null;
+}
+
+function findBySelectors(step: WorkflowStep): Element | null {
   for (const sel of step.element?.selectors ?? []) {
     let el = resolveOne(document, sel);
     // Synthetic shadow (some Salesforce components) is flat DOM in the extension's isolated world:
@@ -84,7 +97,7 @@ function deepActive(): Element | null {
 /** Completion detection. Returns a cleanup function. */
 function watch(step: WorkflowStep, el: Element | null, done: (how: string) => void): () => void {
   const offs: (() => void)[] = [];
-  if (!el) return () => {};
+  if (!el || step.completion.kind === "manual") return () => {}; // "look at this" steps: the user presses Done
   if (step.action === "click" || step.kind === "choose-record") {
     const h = () => done("clicked");
     el.addEventListener("click", h, { capture: true });
@@ -127,6 +140,8 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   }
   if (token !== showToken) return;
   if (el && !isRecord && step.skipIfFilled && isFilled(el)) return send({ type: "guide:step-done", stepId: step.id, how: "already-filled" });
+  // Only the top frame reports "not found" and shows an unanchored balloon (other frames stay silent).
+  if (!el && window.top !== window && !step.element) return;
   if (!el) send({ type: "guide:not-found", stepId: step.id });
 
   let finished = false;

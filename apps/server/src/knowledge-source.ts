@@ -1,6 +1,9 @@
 /** Where the server gets knowledge packs: files (dev) or the database (versioned, per tenant). */
-import type { KnowledgePack } from "@adap/shared";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type KnowledgePack, StorySet } from "@adap/shared";
 import type { Store } from "@adap/persistence";
+import { applyStories } from "@adap/guide-core";
 import { PackStore } from "./packs.js";
 
 export interface KnowledgeSource {
@@ -13,16 +16,25 @@ export class FileKnowledgeSource implements KnowledgeSource {
   private files: PackStore;
   constructor(dir: string) { this.files = new PackStore(dir); }
   get dir(): string { return this.files.dir; }
+  /** Dev mode: stories from output/<app>/latest/stories.json (if present) are applied like approved ones. */
   async all(): Promise<{ pack: KnowledgePack; version: number }[]> {
-    return this.files.all().map((pack) => ({ pack, version: 0 }));
+    return this.files.all().map((pack) => {
+      const f = join(this.files.dir, pack.appId, "latest", "stories.json");
+      let stories: StorySet | null = null;
+      try { if (existsSync(f)) stories = StorySet.parse(JSON.parse(readFileSync(f, "utf8"))); } catch (e) { console.warn(`Ignoring invalid ${f}: ${(e as Error).message.split("\n")[0]}`); }
+      return { pack: applyStories(pack, stories), version: 0 };
+    });
   }
 }
 
 export class DbKnowledgeSource implements KnowledgeSource {
   readonly kind = "database" as const;
   constructor(private store: Store) {}
+  /** Latest pack per app, with the tenant's approved stories applied (pages, guides with human targets). */
   async all(tenantId: string): Promise<{ pack: KnowledgePack; version: number }[]> {
-    return (await this.store.knowledge.latestAll(tenantId)).map((k) => ({ pack: k.pack, version: k.version }));
+    return Promise.all((await this.store.knowledge.latestAll(tenantId)).map(async (k) => ({
+      pack: applyStories(k.pack, await this.store.stories.get(tenantId, k.appId, true)), version: k.version,
+    })));
   }
 }
 

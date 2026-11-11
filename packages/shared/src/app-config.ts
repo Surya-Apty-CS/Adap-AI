@@ -99,6 +99,10 @@ export const DiscoveryConfig = z.object({
   maxPages: z.number().int().default(20),
   maxExamplesPerTemplate: z.number().int().default(2),
   maxSafeProbesPerPage: z.number().int().default(6),
+  /** Extra probes per page that only reveal UI (filter/sort/menu panels, tabs, dropdown options). */
+  maxRevealProbesPerPage: z.number().int().default(8),
+  /** How deep to follow what a reveal opens (Filter → Add Filter → field dropdown = 3). 0 turns drill-down off. */
+  revealDepth: z.number().int().min(0).max(3).default(2),
   /** Login: reuse a saved Playwright session (cookies + storage). Created by `pnpm app:login`. */
   auth: z.object({
     storageStatePath: z.string(),

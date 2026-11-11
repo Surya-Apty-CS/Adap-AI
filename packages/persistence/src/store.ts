@@ -3,7 +3,7 @@
  * Every method takes the tenant ID: there is no query without a tenant filter.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { DiscoveryConfig, KnowledgePack } from "@adap/shared";
+import { DiscoveryConfig, KnowledgePack, ProcessStory, StoryPage, StorySet } from "@adap/shared";
 import type { Db } from "./db.js";
 
 export interface Tenant { id: string; name: string }
@@ -78,6 +78,7 @@ export class Store {
         const removed = { knowledgeVersions: await count("knowledge_versions"), workflows: await count("workflows"), executions: await count("executions") };
         await t.query("DELETE FROM executions WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM app_configs WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
+        await t.query("DELETE FROM app_stories WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM applications WHERE tenant_id = $1 AND id = $2", [tenantId, appId]);
         await t.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'application.delete', $3, $4)",
           [tenantId, actor, appId, JSON.stringify(removed)]);
@@ -115,6 +116,62 @@ export class Store {
       (await this.db.query<{ app_id: string; name: string; url: string; updated_at: unknown }>(
         "SELECT app_id, config->>'appName' AS name, config->>'baseUrl' AS url, updated_at FROM app_configs WHERE tenant_id = $1 ORDER BY app_id", [tenantId],
       )).rows.map((r) => ({ appId: r.app_id, appName: r.name, baseUrl: r.url, updatedAt: String(r.updated_at) })),
+  };
+
+  // ------------------------------------------------------------ stories (pages and processes in on-screen words)
+  stories = {
+    /**
+     * Store (upsert) a story set. A changed story gets version + 1 and goes back to draft unless
+     * `approve` is set; unchanged stories keep their version and status. Audited.
+     */
+    put: async (tenantId: string, raw: unknown, source: "claude-session" | "claude-api" | "human", actor: string, approve = false): Promise<{ created: number; changed: number; unchanged: number }> => {
+      const set = StorySet.parse(raw);
+      const items = [...set.pages.map((p) => ({ kind: "page", id: p.template, body: p })), ...set.processes.map((p) => ({ kind: "process", id: p.id, body: p }))];
+      const r = { created: 0, changed: 0, unchanged: 0 };
+      await this.db.tx(async (t) => {
+        for (const it of items) {
+          const cur = (await t.query<{ body: unknown; version: number }>(
+            "SELECT body, version FROM app_stories WHERE tenant_id = $1 AND app_id = $2 AND kind = $3 AND id = $4", [tenantId, set.appId, it.kind, it.id])).rows[0];
+          const json = stable(it.body);
+          const curBody = cur ? (typeof cur.body === "string" ? JSON.parse(cur.body) : cur.body) : null;
+          if (cur && stable(curBody) === json && !approve) { r.unchanged++; continue; }
+          await t.query(
+            `INSERT INTO app_stories (tenant_id, app_id, kind, id, version, status, source, body, updated_by) VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8)
+             ON CONFLICT (tenant_id, app_id, kind, id) DO UPDATE SET
+               version = app_stories.version + (CASE WHEN app_stories.body = EXCLUDED.body THEN 0 ELSE 1 END),
+               status = EXCLUDED.status, source = EXCLUDED.source, body = EXCLUDED.body, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [tenantId, set.appId, it.kind, it.id, approve ? "approved" : "draft", source, JSON.stringify(it.body), actor],
+          );
+          if (cur) r.changed++; else r.created++;
+        }
+        await t.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'stories.put', $3, $4)",
+          [tenantId, actor, set.appId, JSON.stringify({ ...r, source, approve })]);
+      });
+      return r;
+    },
+    /** Approve stories (all drafts of the app, or the given ids). Audited. */
+    approve: async (tenantId: string, appId: string, actor: string, ids?: string[]): Promise<number> => {
+      const res = await this.db.query<{ id: string }>(
+        `UPDATE app_stories SET status = 'approved', updated_by = $3, updated_at = now()
+         WHERE tenant_id = $1 AND app_id = $2 AND status = 'draft' ${ids?.length ? "AND id = ANY($4)" : ""} RETURNING id`,
+        ids?.length ? [tenantId, appId, actor, ids] : [tenantId, appId, actor]);
+      await this.db.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'stories.approve', $3, $4)",
+        [tenantId, actor, appId, JSON.stringify({ approved: res.rows.map((r) => r.id) })]);
+      return res.rows.length;
+    },
+    /** Stories of an app; `approvedOnly` for what users are served. */
+    get: async (tenantId: string, appId: string, approvedOnly = false): Promise<StorySet & { status: Record<string, string> }> => {
+      const rows = (await this.db.query<{ kind: string; id: string; status: string; body: unknown }>(
+        `SELECT kind, id, status, body FROM app_stories WHERE tenant_id = $1 AND app_id = $2 ${approvedOnly ? "AND status = 'approved'" : ""} ORDER BY kind, id`,
+        [tenantId, appId])).rows;
+      const body = (b: unknown) => (typeof b === "string" ? JSON.parse(b) : b);
+      return {
+        appId,
+        pages: rows.filter((r) => r.kind === "page").map((r) => StoryPage.parse(body(r.body))),
+        processes: rows.filter((r) => r.kind === "process").map((r) => ProcessStory.parse(body(r.body))),
+        status: Object.fromEntries(rows.map((r) => [`${r.kind}:${r.id}`, r.status])),
+      };
+    },
   };
 
   // ------------------------------------------------------------ knowledge (immutable versions) + workflow versions

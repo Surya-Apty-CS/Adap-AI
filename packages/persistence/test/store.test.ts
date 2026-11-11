@@ -115,3 +115,19 @@ describe("application configs (application information lives in the database)", 
     await expect(store.appConfigs.set("acme", { ...cfg, baseUrl: "not a url" }, "test")).rejects.toThrow();
   });
 });
+
+describe("stories", () => {
+  const story = (say: string) => ({ appId: "app_example", processes: [{ id: "add-thing", title: "Add a thing", summary: "s", description: "d", startPage: "/things",
+    steps: [{ id: "1", say, action: "click", target: { label: "New" } }], outcome: "o", confidence: "medium" }] });
+  it("stores drafts, versions changes, serves only approved, per tenant", async () => {
+    expect(await store.stories.put("acme", story("Click **New**."), "claude-session", "t")).toEqual({ created: 1, changed: 0, unchanged: 0 });
+    expect((await store.stories.get("acme", "app_example", true)).processes).toHaveLength(0); // draft: not served
+    expect(await store.stories.approve("acme", "app_example", "t")).toBe(1);
+    expect((await store.stories.get("acme", "app_example", true)).processes[0]?.steps[0]?.say).toBe("Click **New**.");
+    expect(await store.stories.put("acme", story("Click **New**."), "claude-session", "t")).toEqual({ created: 0, changed: 0, unchanged: 1 });
+    await store.stories.put("acme", story("Click **New** at the top."), "claude-session", "t");
+    const row = (await db.query<{ version: number; status: string }>("SELECT version, status FROM app_stories WHERE tenant_id = 'acme' AND id = 'add-thing'")).rows[0]!;
+    expect(row).toMatchObject({ version: 2, status: "draft" }); // a change needs approval again
+    expect((await store.stories.get("other", "app_example")).processes).toHaveLength(0);
+  });
+});

@@ -6,7 +6,7 @@
 import { accessibleName } from "../accessible-name.js";
 import { resolveOne } from "../analyze.js";
 import { isInteractive, roleOf } from "../roles.js";
-import { walkDeep } from "../traverse.js";
+import { composedParent, walkDeep } from "../traverse.js";
 import { isPlaceholderName, labelFromKeys } from "../field-label.js";
 
 export interface Anchor {
@@ -16,6 +16,44 @@ export interface Anchor {
   element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] } | undefined;
 }
 export interface Cond { field: Anchor; op: string; value?: string | undefined }
+
+/** A human description of where an element is (from a story): label, role, screen area, nearby text. */
+export interface Locator {
+  label: string;
+  role?: string | undefined;
+  area?: string | undefined;
+  near?: string | undefined;
+  match?: "exact" | "prefix" | "contains" | undefined;
+  nth?: number | undefined;
+}
+
+/** Roles a person would call by the same word ("click X" works for a button, a link or a menu item). */
+const ROLE_FAMILY: Record<string, string[]> = {
+  button: ["button", "link", "menuitem", "tab", "option"], link: ["link", "button", "menuitem", "tab"],
+  menuitem: ["menuitem", "option", "button", "link"], tab: ["tab", "button", "link"], option: ["option", "menuitem", "button", "checkbox", "radio"],
+  combobox: ["combobox", "listbox", "textbox", "searchbox"], listbox: ["listbox", "combobox"], textbox: ["textbox", "searchbox", "combobox"],
+  searchbox: ["searchbox", "textbox", "combobox"], checkbox: ["checkbox", "switch", "menuitemcheckbox"], radio: ["radio", "menuitemradio", "option"],
+};
+
+/** Titles of the containers around an element (dialog, form, section, panel, landmark), nearest first. */
+function areaText(el: Element): string {
+  const parts: string[] = [];
+  let depth = 0;
+  for (let c = composedParent(el); c && depth < 12; c = composedParent(c), depth++) {
+    const label = c.getAttribute("aria-label") ?? "";
+    const labelledBy = c.getAttribute("aria-labelledby");
+    let byText = "";
+    if (labelledBy) { try { byText = labelledBy.split(/\s+/).map((id) => (c!.getRootNode() as Document).getElementById?.(id)?.textContent ?? "").join(" "); } catch { /* ignore */ } }
+    const h = c.querySelector?.(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > header, :scope > legend, :scope > [role=heading], :scope > * > h2, :scope > * > h3");
+    parts.push(label, byText, h?.textContent ?? "");
+  }
+  return norm(parts.join(" | "));
+}
+function nearText(el: Element): string {
+  let c: Element | null = el;
+  for (let i = 0; i < 3 && c; i++) c = composedParent(c);
+  return norm((c ?? el).textContent ?? "").slice(0, 2000);
+}
 
 const norm = (s: string) => s.replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim().toLowerCase();
 
@@ -51,6 +89,40 @@ export class LabelIndex {
         if (k) (this.byName.get(k) ?? this.byName.set(k, []).get(k)!).push({ el, role: roleOf(el) });
       }
     });
+  }
+
+  /**
+   * Find an element from a human description: label (exact, then prefix, then contains), a compatible
+   * role, the screen area it is in, nearby text. Visible elements first; ties broken by reading order
+   * (nth). Used when a step's selectors no longer match, or the step only has a description.
+   */
+  locate(loc: Locator): Element | null {
+    const want = norm(loc.label);
+    if (!want) return null;
+    const family = loc.role ? ROLE_FAMILY[loc.role] ?? [loc.role] : null;
+    const area = loc.area ? norm(loc.area) : "";
+    const near = loc.near ? norm(loc.near) : "";
+    const scored: { el: Element; score: number }[] = [];
+    for (const [name, list] of this.byName) {
+      // Exact beats prefix beats contains; "exact" in the story is a preference, not a filter, so a renamed
+      // "Filters" button still matches a story that says "Filter".
+      const how = name === want ? 3 : name.startsWith(want) ? 2 : name.includes(want) ? 1 : 0;
+      if (!how) continue;
+      for (const x of list) {
+        const roleRank = !family ? 0 : x.role === family[0] ? 3 : family.includes(x.role) ? 1 : -1;
+        if (roleRank < 0) continue;
+        let score = how * 4 + roleRank + (visible(x.el) ? 20 : 0);
+        if (area && areaText(x.el).includes(area)) score += 6;
+        if (near && nearText(x.el).includes(near)) score += 3;
+        scored.push({ el: x.el, score });
+      }
+    }
+    if (!scored.length) return null;
+    // Reading order matters for nth: sort by DOM position, then keep the best-scoring group.
+    scored.sort((a, b) => (a.el === b.el ? 0 : a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1));
+    const top = Math.max(...scored.map((s) => s.score));
+    const best = scored.filter((s) => s.score === top);
+    return (best[(loc.nth ?? 1) - 1] ?? best[0])!.el;
   }
 
   /** Verified selectors first (from discovery), then the label. Visible elements win. */

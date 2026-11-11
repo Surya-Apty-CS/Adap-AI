@@ -469,3 +469,28 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Bug found on the way:** page names taken from link labels named a record page "Cancel" (the edit form's Cancel link points back to it). Record pages (`{id}` templates) now get no link-derived names, and action words (Cancel, Close, Save, Edit) are never page names.
 
 **Verification:** typecheck clean; unit 144/144 (tenant-specific tests removed, app-config store tests added); e2e 19/19 with the invented demo content; the database config equals the exported file; `pnpm ext:build --tenant …` adds the tenants' origins.
+
+---
+
+## 2026-11-11 — Stories in on-screen words; guidance that doesn't need selectors
+
+**Product owner:** while discovery parses the application, read every element (label, where it leads, what it opens) and build a story for every process the way a person would explain it: what to click by its label, what opens, what the user sees next, the options offered, whether a step can be repeated (e.g. several filters). Store the stories in the database; when a user asks for a process, guide them even if the stored selector is not found.
+
+**How it works:**
+| Part | Where | What it does |
+|---|---|---|
+| Options per control | `dom-engine/analyze.ts optionsOf`, `UIElement.options` | Native `<select>` options and the options of the listbox a combobox controls (UI labels only, max 40, never for sensitive fields). The richest list seen is kept (options often render only when open) |
+| Deeper safe exploration | `observe.ts runSafeProbes`, `risk.ts PANEL_OPENER` | Probe order: "New …" forms → UI reveals (Filter, Sort, Display, Group, Columns, More, action menus, tabs) → dropdown peeks (open, read options, Escape) → links to unscanned pages. What a reveal or form opens is explored `revealDepth` levels deep by replaying the parent clicks (Filter → Add Filter → field dropdown). Panel openers are now "safe": opening a panel changes nothing; what's inside is classified on its own. Budgets: `maxSafeProbesPerPage`, `maxRevealProbesPerPage` |
+| Page digests | `apps/discovery/src/digest.ts` | Per page: controls grouped by area (dialog / form / section), required, options, link targets, risk, what each click did (goes to / shows these controls), what was not clicked; app-wide navigation listed once; repeated unlabeled row icons collapsed. Element IDs included so stories can link to them |
+| Live digests | `pipeline.ts` (`RunState.onPageUpdated`) | Rewritten after each page scan and each probe while discovery runs. Tenant apps → `tenant-data/<tenant>/<app>/digests/` (git-ignored); demo → `output/` |
+| Story model | `shared/src/stories.ts` | `StoryPage` (name, purpose, areas, control meanings and options) and `ProcessStory` (steps that say what to do in on-screen words, a `Locator` target: label + role + area + nearby text + nth, expected result, options, optional / repeatable, frequency, open questions, confidence) |
+| Storage | `migrations/003_app_stories.sql`, `Store.stories.put/approve/get` | One row per page/process story; a change bumps the version and returns it to draft; only approved stories are served; audited; tenant-isolated |
+| CLI | `pnpm stories digest | put | approve | get --tenant --app` | `put` validates, links `elementId`s to validated selectors (`stories-link.ts`) and derives a description from the element where the story gave none; a step with neither is rejected |
+| Serving | `guide-core/stories.ts applyStories`, `knowledge-source.ts` | Approved stories are applied to the latest pack per request: story guides (source `story`) replace guides with the same id/title and discovered guides for the same form; page names/purposes and described controls are added. File (dev) mode reads `stories.json` next to the pack |
+| Selector-free guidance | `doc-runtime LabelIndex.locate`, `extension/content.ts` | Selectors first; when none matches, the element is found from its description: label (exact > prefix > contains), a compatible role (button ~ link ~ menu item), screen area, nearby text, visible first, nth in reading order. "Read" steps complete with Done |
+
+**Who writes the stories:** today Claude in a session reads the digests and writes `StorySet` JSON (working files in `tenant-data/`), stored as drafts with `pnpm stories put`; an admin approves. Later the same schema can be filled by the Claude API (no change to storage or runtime).
+
+**Alternatives considered:** storing stories inside knowledge versions (rejected: stories are authored content that must survive re-discovery, and approval is per story); generating stories with no element links (kept possible, but linking gives selectors first and the description as fallback, which is faster and more precise).
+
+**Verification:** unit 150/150 (locate by area / nth / renamed label / role family; stories → guides; story storage, versioning, approval, isolation; linking); e2e 20/20 including a guide driven only by descriptions (no element IDs, no selectors) that anchors every balloon and completes. Pilot: 2 page and 2 process stories for the customer sandbox stored as drafts (tenant data, database only).
