@@ -266,12 +266,23 @@ const KIND_ORDER: ProbeKind[] = ["opener", "reveal", "peek", "link", "other"];
 export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Promise<void> {
   await openRecords(state, page, log);
   if (state.sessionExpired) return;
-  const pages = [...state.pages.values()].filter((p) => p.discoveredVia !== "observed-navigation" && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href));
+  // Pages a click led to (a "New …" form, an "Edit" form) are probed too, but only to read their dropdowns.
+  const isFormPage = (p: { discoveredVia: string }) => p.discoveredVia === "observed-navigation";
+  const probeable = (p: { urlTemplate: string }) => !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href) && !/^\/error\b/.test(p.urlTemplate);
+  const pages = [...state.pages.values()].filter(probeable);
   const appOrigin = new URL(state.config.baseUrl).origin;
   const known = new Set(pages.flatMap((p) => [p.urlTemplate, ...p.aliases]));
   const templateOf = (href?: string) => { try { const u = new URL(href ?? ""); return u.origin === appOrigin ? toUrlTemplate(u.href, state.config.templateRules).template : null; } catch { return null; } };
   const terms = priorityTerms(state.config);
   const pagePriority = (p: (typeof pages)[number]) => terms.filter((t) => `${p.urlTemplate.replace(/[\/_-]+/g, " ")} ${p.title} ${p.headings.join(" ")}`.toLowerCase().includes(t)).length;
+  // --resume: clicks an earlier run could not place ("No unique, validated selector": menu items, which a reload
+  // closes) are tried again instead of counting as done. Their old records are replaced by the new attempt.
+  const stale = new Set(state.interactions.filter((i) => i.source === "safe-probe" && i.targetElementId && i.decision === "skipped-target-not-found").map((i) => i.id));
+  if (stale.size) {
+    for (let k = state.interactions.length - 1; k >= 0; k--) if (stale.has(state.interactions[k]!.id)) state.interactions.splice(k, 1);
+    for (let k = state.observations.length - 1; k >= 0; k--) { const o = state.observations[k]!; if (o.kind === "interaction" && stale.has(o.interactionId)) state.observations.splice(k, 1); }
+    log(`  retrying ${stale.size} click(s) an earlier run could not place`);
+  }
   const tried = new Set(state.interactions.filter((i) => i.source === "safe-probe" && i.targetElementId).map((i) => i.targetElementId!));
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_probe-(\d+)$/.exec(i.id)?.[1] ?? 0)));
   const kindOf = (e: UIElement): ProbeKind | null => {
@@ -308,16 +319,42 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
     return true;
   };
   const queue: Cand[] = [];
-  for (const pg of pages) {
-    const done = state.interactions.filter((i) => i.source === "safe-probe" && i.pageId === pg.id && i.decision === "executed").length;
-    budget.set(pg.id, { main: Math.max(0, state.config.maxSafeProbesPerPage - done), reveal: state.config.maxRevealProbesPerPage, forms: state.config.maxFormOpenersPerPage });
-    const prio = pagePriority(pg);
-    for (const id of pg.elementIds) {
-      const el = state.elements.get(id)!;
-      const kind = !tried.has(id) && el.state.visible ? kindOf(el) : null;
-      if (kind) queue.push({ pg, el, kind, prio, path: [] });
+  const enqueuePages = (list: typeof pages) => {
+    for (const pg of list) {
+      const done = state.interactions.filter((i) => i.source === "safe-probe" && i.pageId === pg.id && i.decision === "executed").length;
+      budget.set(pg.id, { main: Math.max(0, state.config.maxSafeProbesPerPage - done), reveal: state.config.maxRevealProbesPerPage, forms: state.config.maxFormOpenersPerPage });
+      const prio = pagePriority(pg);
+      for (const id of pg.elementIds) {
+        const el = state.elements.get(id)!;
+        const kind = !tried.has(id) && el.state.visible ? kindOf(el) : null;
+        if (kind && (!isFormPage(pg) || kind === "peek")) queue.push({ pg, el, kind, prio, path: [] });
+      }
+    }
+  };
+  enqueuePages(pages);
+  // What a click revealed on the same page that is worth exploring next: further reveals, dropdown peeks, form openers.
+  // A "New" button can open a form (keep only its dropdowns) or a menu of forms (New → New Payment): keep those menu items too.
+  const childrenOf = (parentKind: ProbeKind, revealed: string[]) => revealed.map((id) => state.elements.get(id)!).filter((e) => e && !tried.has(e.id))
+    .map((e) => ({ e, kind: parentKind === "opener" ? (isPeekable(e) ? "peek" as const : e.role === "menuitem" && isMenuFormOpener(e.role, e.accessibleName) ? "opener" as const : null) : kindOf(e) }))
+    .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek" || x.kind === "opener"));
+  // --resume: menus and panels an earlier run opened but did not finish (its children were never tried).
+  const obsOf = new Map(state.observations.filter((o): o is InteractionObservation => o.kind === "interaction").map((o) => [o.interactionId, o]));
+  const pageIds = new Set(pages.map((p) => p.id));
+  let unfinished = 0;
+  for (const i of [...state.interactions]) {
+    const parent = i.targetElementId ? state.elements.get(i.targetElementId) : undefined;
+    const o = obsOf.get(i.id);
+    if (i.source !== "safe-probe" || i.decision !== "executed" || !parent?.state.visible || !o || o.navigatedToPageId || o.outcome === "error" || !pageIds.has(i.pageId)) continue;
+    const pk = kindOf(parent);
+    if (!pk || pk === "peek" || state.config.revealDepth < 1) continue;
+    const pg = state.pages.get(i.pageId)!;
+    for (const { e, kind } of childrenOf(pk, o.newlyVisibleElementIds)) {
+      if (queue.some((q) => q.el.id === e.id)) continue;
+      queue.push({ pg, el: e, kind, prio: pagePriority(pg), path: [parent.id] });
+      unfinished++;
     }
   }
+  if (unfinished) log(`  ${unfinished} control(s) inside menus/panels an earlier run opened but did not finish`);
   queue.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || b.prio - a.prio);
   log(`  ${queue.length} probe candidate(s): ${KIND_ORDER.map((k) => `${queue.filter((c) => c.kind === k).length} ${k}`).join(", ")}`);
 
@@ -326,36 +363,41 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   const formMenuLabel = (e: UIElement) => (e.role === "menuitem" && isMenuFormOpener(e.role, e.accessibleName) ? e.accessibleName.trim().toLowerCase() : null);
   const openedMenuForms = new Set(state.interactions.filter((i) => i.decision === "executed" && i.targetElementId)
     .map((i) => state.elements.get(i.targetElementId!)).map((e) => (e ? formMenuLabel(e) : null)).filter((x): x is string => !!x));
-  while (queue.length) {
-    const c = queue.shift()!;
-    const menuLabel = formMenuLabel(c.el);
-    if (tried.has(c.el.id) || (menuLabel && openedMenuForms.has(menuLabel)) || !spend(c.pg.id, c.kind)) continue;
-    if (menuLabel) openedMenuForms.add(menuLabel);
-    tried.add(c.el.id);
-    const url = new URL(c.pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
-    try {
-      await page.goto(url, { waitUntil: "domcontentloaded" });
-      if (c.path.length && !(await replay(state, page, c.path))) { log(`  skip "${c.el.accessibleName}": couldn't reopen what revealed it`); continue; }
-      const via = c.path.map((id) => `"${state.elements.get(id)?.accessibleName}"`).join(" → ");
-      log(`  probe ${c.pg.urlTemplate} → ${via ? `${via} → ` : ""}${c.kind} "${c.el.accessibleName}"`);
-      const o = await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: c.el.id, peek: c.kind === "peek" }, ++n);
-      // Drill down: explore what this click revealed on the same page (panels, menus, form dropdowns).
-      const revealed = o.outcome !== "error" && o.outcome !== "not-executed" && !o.navigatedToPageId ? o.newlyVisibleElementIds : [];
-      if (revealed.length && c.path.length < state.config.revealDepth && c.kind !== "peek") {
-        const children = revealed.map((id) => state.elements.get(id)!).filter((e) => e && !tried.has(e.id))
-          // A "New" button can open a form (keep only its dropdowns) or a menu of forms (New → New Payment): keep those menu items too.
-          .map((e) => ({ e, kind: c.kind === "opener" ? (isPeekable(e) ? "peek" as const : e.role === "menuitem" && isMenuFormOpener(e.role, e.accessibleName) ? "opener" as const : null) : kindOf(e) }))
-          // From a menu or panel: further reveals, dropdown peeks, and "Add …" form openers (New → Add Purchase Receipt).
-          .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek" || x.kind === "opener"));
-        queue.unshift(...children.map(({ e, kind }) => ({ pg: c.pg, el: e, kind, prio: c.prio, path: [...c.path, c.el.id] })));
+  const drain = async (): Promise<boolean> => {
+    while (queue.length) {
+      const c = queue.shift()!;
+      const menuLabel = formMenuLabel(c.el);
+      if (tried.has(c.el.id) || (menuLabel && openedMenuForms.has(menuLabel)) || !spend(c.pg.id, c.kind)) continue;
+      if (menuLabel) openedMenuForms.add(menuLabel);
+      tried.add(c.el.id);
+      const url = new URL(c.pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
+      try {
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        if (c.path.length && !(await replay(state, page, c.path))) { log(`  skip "${c.el.accessibleName}": couldn't reopen what revealed it`); continue; }
+        const via = c.path.map((id) => `"${state.elements.get(id)?.accessibleName}"`).join(" → ");
+        log(`  probe ${c.pg.urlTemplate} → ${via ? `${via} → ` : ""}${c.kind} "${c.el.accessibleName}"`);
+        const o = await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: c.el.id, peek: c.kind === "peek" }, ++n);
+        // Drill down: explore what this click revealed on the same page (panels, menus, form dropdowns).
+        const revealed = o.outcome !== "error" && o.outcome !== "not-executed" && !o.navigatedToPageId ? o.newlyVisibleElementIds : [];
+        if (revealed.length && c.path.length < state.config.revealDepth && c.kind !== "peek") {
+          const children = childrenOf(c.kind, revealed);
+          queue.unshift(...children.map(({ e, kind }) => ({ pg: c.pg, el: e, kind, prio: c.prio, path: [...c.path, c.el.id] })));
+        }
+      } catch (e) {
+        if (e instanceof SessionExpiredError || state.sessionExpired) {
+          log(`    ✗ session expired during probes: stopping and keeping what was collected. Log in again and run with --resume to continue.`);
+          return false;
+        }
+        log(`    ✗  probe on "${c.el.accessibleName}" failed, continuing: ${(e as Error).message.split("\n")[0]}`);
       }
-    } catch (e) {
-      if (e instanceof SessionExpiredError || state.sessionExpired) {
-        log(`    ✗ session expired during probes: stopping and keeping what was collected. Log in again and run with --resume to continue.`);
-        break;
-      }
-      log(`    ✗  probe on "${c.el.accessibleName}" failed, continuing: ${(e as Error).message.split("\n")[0]}`);
     }
+    return true;
+  };
+  const pagesBefore = new Set(state.pages.keys());
+  if (await drain()) {
+    // Pages first reached by these clicks (forms a "New …" item opened, record pages): read their dropdowns too.
+    const reached = [...state.pages.values()].filter((p) => !pagesBefore.has(p.id) && probeable(p));
+    if (reached.length) { log(`  ${reached.length} page(s) reached by these clicks: reading their dropdowns`); enqueuePages(reached); await drain(); }
   }
   resolveLinkTargets(state);
 }

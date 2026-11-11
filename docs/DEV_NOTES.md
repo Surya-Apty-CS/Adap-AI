@@ -585,3 +585,20 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Also seen:** Filter / Display / Sort on Daily Plan Report went to `/error` (the app's own error page); recorded as such, nothing to change.
 
 **Verification:** typecheck clean, unit 166/166, e2e 20/20.
+
+
+---
+
+## 2026-11-11 — `--resume` fills the gaps instead of a full re-run
+
+**What:** a resumed run (`pnpm discover … --resume`) now finishes what earlier runs left open, on top of everything they found:
+- Clicks an earlier run could not place ("No unique, validated selector", typically menu items that a reload closes) are retried; their old records are replaced by the new attempt.
+- Menus and panels an earlier run opened but did not finish: their children (menu items that open forms, dropdowns, further reveals) are queued with the parent as the path to replay. Example: New → New Payment / New Credit Memo, New → Add Purchase Receipt.
+- Pages a click led to (New / Edit forms) are probed for dropdown peeks only (reading options), including pages first reached during this run (second pass).
+- Record opening already retried failed lists (previous entries); with the `__name` fix it can now succeed.
+
+**Why:** a full run re-does 25+ list pages to reach a handful of missing forms, and replaces the previous run (see the open question on merging). Resume keeps every page, element and selector already found and adds to them.
+
+**Alternatives considered:** a `--pages` option naming the pages to probe. More control, but someone has to know which pages are missing; the coverage report already knows, and resume derives the same set from the run itself.
+
+**Verification:** typecheck clean, unit 166/166, e2e 20/20. On the demo app: a full run, then `--resume` reused 11 pages and 15 clicks, and retried only the 11 clicks that had failed. On the latest Aspire run, the resume would retry 19 clicks.
