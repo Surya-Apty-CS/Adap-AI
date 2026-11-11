@@ -343,7 +343,8 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
       const revealed = o.outcome !== "error" && o.outcome !== "not-executed" && !o.navigatedToPageId ? o.newlyVisibleElementIds : [];
       if (revealed.length && c.path.length < state.config.revealDepth && c.kind !== "peek") {
         const children = revealed.map((id) => state.elements.get(id)!).filter((e) => e && !tried.has(e.id))
-          .map((e) => ({ e, kind: c.kind === "opener" ? (isPeekable(e) ? "peek" as const : null) : kindOf(e) }))
+          // A "New" button can open a form (keep only its dropdowns) or a menu of forms (New → New Payment): keep those menu items too.
+          .map((e) => ({ e, kind: c.kind === "opener" ? (isPeekable(e) ? "peek" as const : e.role === "menuitem" && isMenuFormOpener(e.role, e.accessibleName) ? "opener" as const : null) : kindOf(e) }))
           // From a menu or panel: further reveals, dropdown peeks, and "Add …" form openers (New → Add Purchase Receipt).
           .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek" || x.kind === "opener"));
         queue.unshift(...children.map(({ e, kind }) => ({ pg: c.pg, el: e, kind, prio: c.prio, path: [...c.path, c.el.id] })));
@@ -365,6 +366,25 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
  * pages get explored too (Edit, tabs, "Add …" menus). The row's content is never recorded: the interaction
  * is "first row of the list". Lists whose rows are links (already crawled) are skipped.
  */
+/**
+ * In the page: the first visible data row of a grid/table; mark what to click (its link, else its first text cell).
+ * A string, not a function: tsx/esbuild wraps named inner functions in a `__name` helper that does not exist in
+ * the browser, so a function here fails with "__name is not defined" under `pnpm discover` (not under Vitest).
+ */
+export const FIND_FIRST_ROW_JS = `(() => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
+  const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
+    vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && (r.textContent || "").trim().length > 0
+    && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
+  const row = rows[0];
+  if (!row) return { how: "no-list", rows: 0 };
+  const link = row.querySelector("a[href]:not([href^='javascript']):not([href='#'])");
+  const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => vis(c) && (c.textContent || "").trim() && !c.querySelector("input, button, [role=checkbox]"));
+  (link || cells[0] || row).setAttribute("data-adap-row", "1");
+  return { how: link ? "row-link" : cells[0] ? "cell" : "row", rows: rows.length };
+})()`;
+
 async function openRecords(state: RunState, page: PwPage, log: Log): Promise<void> {
   // Opening a record is following a link: a scoped crawl at depth 0 stays on its own pages.
   if (state.config.crawl === "scoped" && state.config.relatedDepth < 1) return;
@@ -378,19 +398,8 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
       await settle(page, state.config.busySelectors);
       if (state.isLoginUrl(page.url())) { state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return; }
       // In the page: the first visible data row of a grid/table; mark what to click (its link, else its first text cell).
-      const found = await page.evaluate(() => {
-        const vis = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
-        const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
-          vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && (r.textContent ?? "").trim().length > 0
-          && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
-        const row = rows[0];
-        if (!row) return { how: "no-list", rows: 0 };
-        const link = row.querySelector("a[href]:not([href^='javascript']):not([href='#'])");
-        const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => vis(c) && (c.textContent ?? "").trim() && !c.querySelector("input, button, [role=checkbox]"));
-        (link ?? cells[0] ?? row).setAttribute("data-adap-row", "1");
-        return { how: link ? "row-link" : cells[0] ? "cell" : "row", rows: rows.length };
-      }).catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0 }));
+      const found = await page.evaluate<{ how: string; rows: number }>(FIND_FIRST_ROW_JS)
+        .catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0 }));
       const record = (decision: UserInteraction["decision"], reason: string) => {
         state.interactions.push({ id: `int_row-${++n}`, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
           action: "click", risk: "safe", decision, decisionReason: reason });

@@ -566,3 +566,22 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Stories:** 11 process + 6 page stories (drafts). Every reached cell of the coverage matrix now has a story; 76 cells still need the next run (record pages: view / edit / delete; menu-based create forms). Personal names seen in user pickers (for example "Assigned To" options) stay in tenant data and are not written into stories.
 
 **Verification:** unit 166/166, e2e 20/20 (the demo now exercises opening records via row links).
+
+
+---
+
+## 2026-11-11 — Third whole-app run: records still not opened (a tooling bug), menu forms still not followed
+
+**Run:** 29 pages, 4,392 elements, 177 clicks, no logout. Same forms reached as the previous run, so coverage is unchanged (26 draft cells, 75 not reached). Recording every row attempt (previous entry) showed the cause at once.
+
+| Problem | Cause | Fix |
+|---|---|---|
+| 0 records opened; every attempt says `page.evaluate: ReferenceError: __name is not defined` | `pnpm discover` runs under tsx (esbuild), which wraps named inner functions (`const vis = (el) => …`) in a `__name(...)` helper. A function passed to `page.evaluate` is serialized into the browser, where `__name` does not exist. Vitest doesn't do this, so the e2e tests passed | The in-page row finder is a string (`FIND_FIRST_ROW_JS` in `observe.ts`), so no tool can rewrite it. Reproduced under tsx before and after the change |
+| Items of a "New" menu (New Payment / New Credit Memo, Add Purchase Receipt / Credit) never tried | A "New" button counts as a form opener, and from an opener the drill-down kept only dropdowns | From an opener, menu items that open forms are kept too |
+| Dashboard New menu items (New Appointment, Task, Email, Milestone) skipped: "No unique, validated selector" | Selectors must survive a reload; a reload closes the menu, so every selector of a menu item fails that check | `targetFor` last resort: role + exact on-screen label, only when exactly one visible element matches at that moment. Validated role-name selectors also prefer visible matches |
+
+**Alternatives considered:** a global `__name` shim injected with `addInitScript` would fix every in-page function, but it defines a global inside the customer's app; the string keeps the app untouched. For menu items, relaxing the reload check for all role-name selectors would also have worked, but would weaken stored selectors used at guidance time; the fallback lives only in discovery's click path.
+
+**Also seen:** Filter / Display / Sort on Daily Plan Report went to `/error` (the app's own error page); recorded as such, nothing to change.
+
+**Verification:** typecheck clean, unit 166/166, e2e 20/20.

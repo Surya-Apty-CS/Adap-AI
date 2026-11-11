@@ -149,10 +149,20 @@ export async function targetFor(page: Page, el: UIElement, selectors: SelectorCa
       };
     }
   }
-  const rn = valid.find((s) => s.strategy === "role-name");
-  if (!rn) return null;
+  let rn = valid.find((s) => s.strategy === "role-name");
+  if (!rn) {
+    // Last resort, for controls that exist only while a menu or panel is open ("New Appointment" in a New
+    // menu): their selectors can't survive the reload check, because a reload closes the menu. Use role + exact
+    // on-screen label, and only when exactly one visible element matches right now.
+    const name = el.accessibleName.trim();
+    if (!name || !el.role) return null;
+    const live = frame.getByRole(el.role as Parameters<Frame["getByRole"]>[0], { name, exact: true }).filter({ visible: true });
+    if ((await live.count().catch(() => 0)) !== 1) return null;
+    rn = { id: `sel_live${el.id.replace(/[^a-z0-9]/g, "")}`, elementId: el.id, strategy: "role-name", value: JSON.stringify({ role: el.role, name }), shadowHostPath: [],
+      validation: { matchCount: 1, unique: true, resolvesToTarget: true, stableAcrossReload: null }, rank: 99 };
+  }
   const { role, name } = JSON.parse(rn.value) as { role: string; name: string };
-  const loc = frame.getByRole(role as Parameters<Frame["getByRole"]>[0], { name, exact: true });
+  const loc = frame.getByRole(role as Parameters<Frame["getByRole"]>[0], { name, exact: true }).filter({ visible: true });
   return { selector: rn, target: { click: (o) => loc.click(o), domClick: () => loc.evaluate((n) => (n as HTMLElement).click()), fill: (v, o) => loc.fill(v, o), selectOption: (v, o) => loc.selectOption(v, o), check: (o) => loc.check(o), typeSlowly: (v, delay) => loc.pressSequentially(v, { delay }) } };
 }
 
