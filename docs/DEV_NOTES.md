@@ -601,4 +601,4 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 
 **Alternatives considered:** a `--pages` option naming the pages to probe. More control, but someone has to know which pages are missing; the coverage report already knows, and resume derives the same set from the run itself.
 
-**Verification:** typecheck clean, unit 166/166, e2e 20/20. On the demo app: a full run, then `--resume` reused 11 pages and 15 clicks, and retried only the 11 clicks that had failed. On the latest Aspire run, the resume would retry 19 clicks.
+**Verification:** typecheck clean, unit 166/166, e2e 20/20. On the demo app: a full run, then `--resume` reused 11 pages and 15 clicks, and retried only the 11 clicks that had failed. On the latest customer-sandbox run, the resume would retry 19 clicks.
