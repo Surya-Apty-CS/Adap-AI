@@ -36,7 +36,7 @@ export function matchIntent(pack: KnowledgePack, question: string): IntentResult
     const mainHit = mainTerm ? mentioned.includes(mainTerm) : false;
     // The object must be named too: "new invoice" is not "Create Issue" just because both say "new".
     const verbs = new Set(p.verbs.map((v) => stem(v.toLowerCase())));
-    const objectHit = mainHit || termHits > 0 || tokens(p.title).some((x) => !verbs.has(x) && t.has(x));
+    const objectHit = mainHit || termHits > 0 || aliasHits > 0 || tokens(p.title).some((x) => !verbs.has(x) && t.has(x));
     if (!objectHit) return { process: p, score: 0, verbHit, termHit: false };
     const score = (verbHit ? 3 : 0) + (mainHit ? 3 : 0) + Math.min(termHits, 2) + aliasHits * 3 + titleHits * 0.5;
     return { process: p, score, verbHit, termHit: termHits > 0 };

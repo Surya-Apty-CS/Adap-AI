@@ -17,7 +17,7 @@ export function linkStories(set: StorySet, run: DiscoveryRun | null): { set: Sto
   const warnings: string[] = [];
   const els = new Map((run?.elements ?? []).map((e) => [e.id, e]));
   const templates = new Set((run?.pages ?? []).flatMap((p) => [p.urlTemplate, ...p.aliases]));
-  const checkPage = (t: string, where: string) => { if (run && !templates.has(t)) warnings.push(`${where}: page ${t} wasn't discovered (the guide will open it directly)`); };
+  const checkPage = (t: string, where: string) => { if (run && t !== "*" && !templates.has(t)) warnings.push(`${where}: page ${t} wasn't discovered (the guide will open it directly)`); };
   for (const p of set.pages) checkPage(p.template, `page story ${p.template}`);
   for (const s of set.processes) {
     checkPage(s.startPage, `${s.id}`);

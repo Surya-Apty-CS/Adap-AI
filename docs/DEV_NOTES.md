@@ -494,3 +494,22 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Alternatives considered:** storing stories inside knowledge versions (rejected: stories are authored content that must survive re-discovery, and approval is per story); generating stories with no element links (kept possible, but linking gives selectors first and the description as fallback, which is faster and more precise).
 
 **Verification:** unit 150/150 (locate by area / nth / renamed label / role family; stories → guides; story storage, versioning, approval, isolation; linking); e2e 20/20 including a guide driven only by descriptions (no element IDs, no selectors) that anchors every balloon and completes. Pilot: 2 page and 2 process stories for the customer sandbox stored as drafts (tenant data, database only).
+
+---
+
+## 2026-11-11 — First full customer-sandbox run with deeper exploration; first story set
+
+**Run:** 29 pages, 4,347 elements, 181 safe clicks explored in 38 minutes, no logout. Filter, Display, Sort and Group dialogs were opened on most lists; "New" buttons and forms were followed.
+
+**What the digests showed, and the fixes:**
+| Finding | Fix |
+|---|---|
+| Dropdown options came back empty: the app draws option lists in a floating layer not linked to the dropdown (no `aria-controls`) | When a dropdown is opened to peek, the `option` elements that appeared are attached to that dropdown (`act()`, peek branch) |
+| Half the reveal budget went to the library's "dropdown trigger" arrow buttons (duplicates of the dropdown, often timing out) | Probes skip "dropdown trigger" and unlabeled buttons |
+| "New" opened a menu (Add Purchase Receipt, Add Purchase Credit) whose items were classified **external** because of the word "purchase", so the receipt form was never opened | `isMenuFormOpener`: a menu item starting New / Add / Create opens a form → safe; drill-down now follows form openers from menus; discovered use cases include them |
+| A process that works on every list (filter, sort, columns) had to name one start page | `ProcessStory.startPage: "*"`: plan on the user's current page, no navigation |
+| "How do I add multiple filters" matched the Filter field instead of the filter guide (object-match rule) | A full alias match counts as naming the task |
+
+**Stories written from the digests (stored as drafts, tenant data):** 6 page stories and 8 process stories, every step linked to a discovered element and described in on-screen words. The receipt form and the field lists inside Filter/Sort are open questions until the next run.
+
+**Verification:** unit 163/163, e2e 20/20.

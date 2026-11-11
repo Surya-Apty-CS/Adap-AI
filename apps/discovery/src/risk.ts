@@ -17,6 +17,8 @@ const UI_ONLY = /^(close|cancel|cancel and close|dismiss|minimi[sz]e|maximi[sz]e
 export const PANEL_OPENER = /^(filters?|show filters|add filter|sort|sort by|display|columns?|group|group by|view|views|more|more actions|options|actions|bulk actions|advanced search|saved searches)$/i;
 /** "New …" buttons open a form; opening one changes nothing until it's saved. */
 export const isFormOpener = (name: string) => /^new(\s|$)/i.test(name.trim());
+/** Items of a "New" menu that open a form ("Add Purchase Receipt", "Create Invoice"): opening changes nothing. */
+export const isMenuFormOpener = (role: string, name: string) => role === "menuitem" && /^(new|add|create)\s+\w/i.test(name.trim());
 const INPUT_ROLES = new Set(["textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "switch", "slider", "spinbutton"]);
 
 export function classifyRisk(el: Pick<UIElement, "role" | "accessibleName" | "tag" | "inputType" | "aria" | "href" | "context">): Risk {
@@ -30,6 +32,7 @@ export function classifyRisk(el: Pick<UIElement, "role" | "accessibleName" | "ta
   if (UI_ONLY.test(name.trim()) || PANEL_OPENER.test(name.trim())) return "safe";
   // Form openers are probed (to discover use cases); discovery never presses the form's Save.
   if (el.role === "button" && isFormOpener(name)) return "safe";
+  if (isMenuFormOpener(el.role, name)) return "safe";
   if (EXTERNAL.test(name)) return "external";
   // UI-only toggles: tabs, disclosure, pressed-state toggles.
   if (el.role === "tab" || el.tag === "summary" || "aria-expanded" in el.aria || "aria-pressed" in el.aria) return "safe";

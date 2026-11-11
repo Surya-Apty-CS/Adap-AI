@@ -59,6 +59,7 @@ export const ProcessStory = z.object({
   aliases: z.array(z.string()).default([]),
   verbs: z.array(z.string()).default([]),
   terms: z.array(z.string()).default([]),
+  /** Page template the process starts on, or "*" for "wherever the user is" (list tools every list page has). */
   startPage: z.string(),
   prerequisites: z.array(z.string()).default([]),
   steps: z.array(StoryStep).min(1),

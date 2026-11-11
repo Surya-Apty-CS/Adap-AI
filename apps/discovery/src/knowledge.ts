@@ -8,7 +8,7 @@ import {
 } from "@adap/shared";
 import type { DiscoveryConfig } from "./config.js";
 import { isPlaceholderName, labelFromKeys } from "@adap/dom-engine";
-import { classifyRisk, isFormOpener } from "./risk.js";
+import { classifyRisk, isFormOpener, isMenuFormOpener } from "./risk.js";
 
 /** What to call a control in guides: its accessible name, or for placeholder names ("Select One") its id/name key humanised. */
 export function fieldLabel(e: Pick<UIElement, "accessibleName" | "stableAttributes" | "context">): string {
@@ -220,7 +220,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
     for (const i of run.interactions) {
       const opener = i.targetElementId ? el.get(i.targetElementId) : undefined;
       const o = obsByInt.get(i.id);
-      if (!opener || i.source !== "safe-probe" || i.decision !== "executed" || !isFormOpener(opener.accessibleName) || !o?.after) continue;
+      if (!opener || i.source !== "safe-probe" || i.decision !== "executed" || !(isFormOpener(opener.accessibleName) || isMenuFormOpener(opener.role, opener.accessibleName)) || !o?.after) continue;
       // The form: a page we navigated to, or what became visible on the same page (dialog).
       const formEls = (o.navigatedToPageId
         ? (pageById.get(o.navigatedToPageId)?.elementIds ?? []).map((id) => el.get(id)!).filter((e) => e && (e.context.form || e.context.dialog))
@@ -236,7 +236,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
       const urlName = (tplOf(o.navigatedToPageId) ?? startPage).split("/").filter((x) => x && !x.includes("{") && !/^(new|create|edit|app|search)$/i.test(x)).at(-1)?.replace(/[-_]+/g, " ") ?? "";
       const singular = (s: string) => s.replace(/ies$/i, "y").replace(/(?<!s)s$/i, "");
       const title = (s: string) => s.replace(/\b\w/g, (m) => m.toUpperCase());
-      const object = opener.accessibleName.replace(/^new\s*/i, "").trim() || title(singular(formName || pageName || urlName || "record"));
+      const object = opener.accessibleName.replace(/^(new|add|create)\s*/i, "").trim() || title(singular(formName || pageName || urlName || "record"));
       const slug = object.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "record";
       const id = `discovered-create-${slug}`;
       if (processes.some((p) => p.id === id || p.title.toLowerCase() === `create ${object.toLowerCase()}` || p.title.toLowerCase() === `create an ${object.toLowerCase()}` || p.title.toLowerCase() === `create a ${object.toLowerCase()}`)) continue;

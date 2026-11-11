@@ -11,7 +11,7 @@ import type { Expectation, InteractionObservation, Risk, UIElement, UserInteract
 import { targetFor, scanAllFrames, scanOptionsOf, settle, type FrameScan } from "./browser.js";
 import type { Scenario } from "./config.js";
 import { priorityTerms, resolveLinkTargets } from "./discover.js";
-import { classifyRisk, isFormOpener } from "./risk.js";
+import { classifyRisk, isFormOpener, isMenuFormOpener } from "./risk.js";
 import { observed, type RunState, SessionExpiredError } from "./state.js";
 import { sanitizedUrl, toUrlTemplate } from "./url-template.js";
 import { appDateFormat, resolveValue } from "./values.js";
@@ -181,7 +181,14 @@ async function act(
   }
 
   const after = await snapshot(state, page, obsId);
-  if (peekOk) await page.keyboard.press("Escape").catch(() => {});
+  if (peekOk) {
+    // Many component libraries draw the option list in a floating layer that isn't linked to the dropdown:
+    // whatever options appeared on screen belong to the dropdown that was just opened.
+    const shown = [...after.visible].filter((id) => !before.visible.has(id)).map((id) => state.elements.get(id)!).filter((e) => e && e.role === "option");
+    const labels = [...new Set(shown.map((e) => e.accessibleName.trim()).filter(Boolean))].slice(0, 40);
+    if (labels.length && labels.length >= (el!.options?.length ?? 0)) el!.options = labels;
+    await page.keyboard.press("Escape").catch(() => {});
+  }
   const urlChanged = page.url() !== urlBefore;
   const samePage = after.pageId === before.pageId;
   const alerts = [...new Set(after.scans.flatMap((s) => s.scan.alerts))];
@@ -262,10 +269,12 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   const tried = new Set(state.interactions.filter((i) => i.source === "safe-probe" && i.targetElementId).map((i) => i.targetElementId!));
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_probe-(\d+)$/.exec(i.id)?.[1] ?? 0)));
   const kindOf = (e: UIElement): ProbeKind | null => {
+    // A dropdown's own arrow button duplicates the dropdown (peeked instead) and often times out.
+    if (/^dropdown trigger$/i.test(e.accessibleName.trim()) || (!e.accessibleName.trim() && e.role === "button")) return null;
     if (e.framePath.length || !e.state.enabled || e.context.landmark?.startsWith("navigation")) return null;
     if (isPeekable(e) && e.state.visible) return "peek";
     if (classifyRisk(e) !== "safe") return null;
-    if (isFormOpener(e.accessibleName)) return "opener";
+    if (isFormOpener(e.accessibleName) || isMenuFormOpener(e.role, e.accessibleName)) return "opener";
     if (isReveal(e)) return "reveal";
     if (e.role === "link") { const t = templateOf(e.href); return t && !known.has(t) ? "link" : null; }
     return "other";
@@ -320,7 +329,8 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
       if (revealed.length && c.path.length < state.config.revealDepth && c.kind !== "peek") {
         const children = revealed.map((id) => state.elements.get(id)!).filter((e) => e && !tried.has(e.id))
           .map((e) => ({ e, kind: c.kind === "opener" ? (isPeekable(e) ? "peek" as const : null) : kindOf(e) }))
-          .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek"));
+          // From a menu or panel: further reveals, dropdown peeks, and "Add …" form openers (New → Add Purchase Receipt).
+          .filter((x): x is { e: UIElement; kind: ProbeKind } => !!x.kind && (x.kind === "reveal" || x.kind === "peek" || x.kind === "opener"));
         queue.unshift(...children.map(({ e, kind }) => ({ pg: c.pg, el: e, kind, prio: c.prio, path: [...c.path, c.el.id] })));
       }
     } catch (e) {

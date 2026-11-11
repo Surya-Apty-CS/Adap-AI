@@ -207,3 +207,21 @@ describe("stories become guides with human targets", () => {
     expect(answerQuestion(withStories, "where is export", at("/")).navigate).toMatchObject({ label: "Export", targetTemplate: "/contacts" });
   });
 });
+
+describe("stories that start wherever the user is", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [{ id: "filter-list", title: "Filter a list", summary: "", description: "", startPage: "*",
+    steps: [{ id: "1", say: "Click **Filter**.", action: "click", target: { label: "Filter", role: "button" } }], outcome: "", confidence: "medium" }] });
+  const p = applyStories(pack, set);
+  it("plans on the current page, with no navigation", () => {
+    const wf = planWorkflow(p, "filter-list", at("/accounts"));
+    expect(wf.steps.map((s) => [s.pageTemplate, s.source])).toEqual([["/accounts", "process"]]);
+  });
+});
+
+describe("a full alias match counts as naming the task", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [{ id: "filter-list", title: "Filter a list", summary: "", description: "", startPage: "*",
+    aliases: ["add a filter", "multiple filters"], verbs: ["filter"],
+    steps: [{ id: "1", say: "Click **Filter**.", action: "click", target: { label: "Filter", role: "button" } }], outcome: "", confidence: "medium" }] });
+  it("'how do I add multiple filters' → the filter guide, even though the title's object isn't named", () =>
+    expect(answerQuestion(applyStories(pack, set), "how do I add multiple filters", at("/accounts")).matched?.processId).toBe("filter-list"));
+});

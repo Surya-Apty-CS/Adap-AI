@@ -85,6 +85,19 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
   const done = new Set(completedStepIds);
   let remaining = p.steps.filter((s) => !done.has(s.id));
   const cur = templateOf(pack, pageUrl);
+  // "*": the process works on whatever page the user is on (Filter, Sort, Display on any list): no route.
+  if (p.startPageTemplate === "*") {
+    const here = cur ?? pack.homeTemplate;
+    if (!remaining.length) return { processId, title: p.title, fromTemplate: cur, steps: [], complete: true, notes: ["All steps are done."] };
+    return {
+      processId, title: p.title, fromTemplate: cur, complete: false, notes: cur ? [] : ["Open the list you want to work on first."],
+      steps: remaining.map((s) => ({
+        id: s.id, kind: s.kind, source: "process" as const, action: s.action, instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}),
+        pageTemplate: s.pageTemplate === "*" ? here : s.pageTemplate, required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
+        ...(s.target ? { target: s.target } : {}), ...(s.options ? { options: s.options } : {}), ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
+      })),
+    };
+  }
   const notes: string[] = [];
   const base = { processId, title: p.title, fromTemplate: cur };
   if (!remaining.length) return { ...base, steps: [], complete: true, notes: ["All steps are done."] };
