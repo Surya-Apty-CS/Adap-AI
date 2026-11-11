@@ -47,7 +47,9 @@ export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Rec
     const tried = run.interactions.filter((i) => i.pageId === p.id && i.decision === "executed");
     // Create: a "New …"/"Add …" opener (button, or a menu item a "New" menu revealed) and the form it opened.
     // Visible ones only: hidden "New …" items belong to menus (the app-wide New menu is its own row).
-    const openers = els.filter((e) => e.state.visible && ((e.role === "button" && isFormOpener(e.accessibleName)) || isMenuFormOpener(e.role, e.accessibleName)));
+    // Not records: list customizations ("Create Metric", "New List", "Add Filter", "Create View").
+    const openers = els.filter((e) => e.state.visible && ((e.role === "button" && isFormOpener(e.accessibleName)) || isMenuFormOpener(e.role, e.accessibleName))
+      && !/\b(metric|list|filter|view|column|report)s?\b/i.test(e.accessibleName));
     const formReached = tried.some((i) => openers.some((o) => o.id === i.targetElementId) && (obs.get(i.id)?.navigatedToPageId || (obs.get(i.id)?.newlyVisibleElementIds.length ?? 0) > 3));
     // View: a record opened from this list (row click or record link).
     const recordLink = p.outgoingLinks.find((l) => l.toPageId && pageById.get(l.toPageId)?.urlTemplate.includes("{") || (!l.viaElementId && l.toPageId));

@@ -139,8 +139,12 @@ async function act(
     log(`    ⏸  ${spec.action} "${el.accessibleName}": closed shadow root`);
     return notRun(interaction.decisionReason);
   }
-  const loc = await targetFor(page, el, [...state.selectors.values()]);
-  if (!loc) {
+  // Menu items in floating menus (PrimeNG and similar): generated ids change every time the menu opens, and the
+  // menu closes on scroll, which Playwright's click does. Click the one visible item with this exact label in the page.
+  const clickedInPage = spec.action === "click" && MENU_ROLES.includes(el.role) && !!el.accessibleName.trim() && el.framePath.length === 0
+    && (await clickMenuItemInPage(page, el.role, el.accessibleName.trim()));
+  const loc = clickedInPage ? null : await targetFor(page, el, [...state.selectors.values()]);
+  if (!clickedInPage && !loc) {
     interaction.decision = "skipped-target-not-found";
     interaction.decisionReason = "No unique, validated selector for this element.";
     return notRun(interaction.decisionReason);
@@ -150,10 +154,11 @@ async function act(
   const timeout = state.config.actionTimeoutMs;
   const value = spec.value ?? "";
   try {
-    const t = loc.target;
+    const t = loc?.target as NonNullable<typeof loc>["target"]; // set for every action except a menu item clicked in the page
     if (spec.action === "click") {
+      if (clickedInPage) { /* already clicked in the page */ }
       // Floating menus/option lists can close when Playwright scrolls an item into view: click it in the page.
-      if (["menuitem", "option", "menuitemcheckbox", "menuitemradio"].includes(el.role)) await t.click({ timeout: Math.min(timeout, 4000) }).catch(() => t.domClick());
+      else if (MENU_ROLES.includes(el.role)) await t.click({ timeout: Math.min(timeout, 4000) }).catch(() => t.domClick());
       else await t.click({ timeout });
     }
     else if (spec.action === "fill") await t.fill(value, { timeout });
@@ -374,6 +379,11 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
       try {
         await page.goto(url, { waitUntil: "domcontentloaded" });
         if (c.path.length && !(await replay(state, page, c.path))) { log(`  skip "${c.el.accessibleName}": couldn't reopen what revealed it`); continue; }
+      // A menu that closed again before its item could be clicked: open it once more.
+      if (c.path.length && MENU_ROLES.includes(c.el.role) && c.el.accessibleName.trim()
+        && !(await page.getByRole(c.el.role as Parameters<PwPage["getByRole"]>[0], { name: c.el.accessibleName.trim(), exact: true }).filter({ visible: true }).count().catch(() => 0))) {
+        await replay(state, page, c.path.slice(-1));
+      }
         const via = c.path.map((id) => `"${state.elements.get(id)?.accessibleName}"`).join(" → ");
         log(`  probe ${c.pg.urlTemplate} → ${via ? `${via} → ` : ""}${c.kind} "${c.el.accessibleName}"`);
         const o = await act(state, page, log, { source: "safe-probe", approved: false, action: "click", elementId: c.el.id, peek: c.kind === "peek" }, ++n);
@@ -413,18 +423,50 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
  * A string, not a function: tsx/esbuild wraps named inner functions in a `__name` helper that does not exist in
  * the browser, so a function here fails with "__name is not defined" under `pnpm discover` (not under Vitest).
  */
+const MENU_ROLES = ["menuitem", "option", "menuitemcheckbox", "menuitemradio"];
+/** In the page (a string, see FIND_FIRST_ROW_JS): click the single visible item with this role and exact label, without scrolling. */
+const CLICK_MENU_ITEM_JS = `(role, name) => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const label = (el) => (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
+  const items = Array.from(document.querySelectorAll('[role="' + role + '"]')).filter((el) => vis(el) && label(el) === name);
+  if (items.length !== 1) return items.length;
+  const it = items[0];
+  (it.querySelector(".p-menuitem-content, .p-menuitem-link, a, button") || it).click();
+  return 1;
+}`;
+export async function clickMenuItemInPage(page: PwPage, role: string, name: string): Promise<boolean> {
+  const call = `(${CLICK_MENU_ITEM_JS})(${JSON.stringify(role)}, ${JSON.stringify(name)})`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const n = await page.evaluate<number>(call).catch(() => -1);
+    if (n === 1) return true;
+    if (n > 1) return false; // ambiguous: leave it to the validated selectors
+    await page.waitForTimeout(700); // the menu may still be opening
+  }
+  return false;
+}
+
 export const FIND_FIRST_ROW_JS = `(() => {
   const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const txt = (el) => (el.textContent || "").trim();
   document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
   const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
-    vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && (r.textContent || "").trim().length > 0
+    vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && txt(r).length > 0
     && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
   const row = rows[0];
-  if (!row) return { how: "no-list", rows: 0 };
-  const link = row.querySelector("a[href]:not([href^='javascript']):not([href='#'])");
-  const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => vis(c) && (c.textContent || "").trim() && !c.querySelector("input, button, [role=checkbox]"));
-  (link || cells[0] || row).setAttribute("data-adap-row", "1");
-  return { how: link ? "row-link" : cells[0] ? "cell" : "row", rows: rows.length };
+  if (!row) return { how: "no-list", rows: 0, spots: 0 };
+  // Where a person would click to open the record, best first: a real link; text that looks clickable
+  // (pointer cursor, not a checkbox/button/menu); then the text cells in column order. Up to 4 spots.
+  const spots = [];
+  const add = (el) => { if (el && vis(el) && txt(el) && !spots.includes(el) && !spots.some((s) => s.contains(el) || el.contains(s)) && spots.length < 4) spots.push(el); };
+  add(row.querySelector("a[href]:not([href^='javascript']):not([href='#']):not([href^='mailto']):not([href^='tel']):not([href^='mailto']):not([href^='tel'])"));
+  for (const el of Array.from(row.querySelectorAll("a, span, div, [role=link]"))) {
+    if (el.closest("button, [role=button], [role=checkbox], input, [role=menu], a[href^='mailto'], a[href^='tel']")) continue;
+    if (getComputedStyle(el).cursor === "pointer" && el.children.length <= 2) add(el);
+  }
+  for (const c of Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td'))) if (!c.querySelector("input, button, [role=checkbox], a[href^='mailto'], a[href^='tel']")) add(c);
+  if (!spots.length) spots.push(row);
+  spots.forEach((el, i) => el.setAttribute("data-adap-row", String(i)));
+  return { how: row.querySelector("a[href]:not([href^='javascript']):not([href='#']):not([href^='mailto']):not([href^='tel']):not([href^='mailto']):not([href^='tel'])") ? "row-link" : "cell", rows: rows.length, spots: spots.length };
 })()`;
 
 async function openRecords(state: RunState, page: PwPage, log: Log): Promise<void> {
@@ -432,7 +474,9 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
   if (state.config.crawl === "scoped" && state.config.relatedDepth < 1) return;
   const lists = [...state.pages.values()].filter((p) => !p.urlTemplate.includes("{") && p.discoveredVia !== "record-open" && p.discoveredVia !== "observed-navigation"
     && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href)
-    && !state.interactions.some((i) => i.pageId === p.id && i.targetQuery?.role === "row" && i.decision === "executed")); // failed attempts are retried
+    // Failed attempts, and clicks that opened nothing, are retried; a list whose record was opened is done.
+    && !state.interactions.some((i) => i.pageId === p.id && i.targetQuery?.role === "row" && i.decision === "executed"
+      && state.observations.some((o) => o.kind === "interaction" && o.interactionId === i.id && !!o.navigatedToPageId)));
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_row-(\d+)$/.exec(i.id)?.[1] ?? 0)));
   for (const pg of lists) {
     try {
@@ -440,8 +484,8 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
       await settle(page, state.config.busySelectors);
       if (state.isLoginUrl(page.url())) { state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return; }
       // In the page: the first visible data row of a grid/table; mark what to click (its link, else its first text cell).
-      const found = await page.evaluate<{ how: string; rows: number }>(FIND_FIRST_ROW_JS)
-        .catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0 }));
+      const found = await page.evaluate<{ how: string; rows: number; spots: number }>(FIND_FIRST_ROW_JS)
+        .catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0, spots: 0 }));
       const record = (decision: UserInteraction["decision"], reason: string) => {
         state.interactions.push({ id: `int_row-${++n}`, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
           action: "click", risk: "safe", decision, decisionReason: reason });
@@ -451,15 +495,22 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
       const obsId = state.newObservationId();
       const urlBefore = page.url();
       const before = await snapshot(state, page, obsId);
-      const target = page.locator("[data-adap-row]").first();
-      await target.click({ timeout: state.config.actionTimeoutMs });
-      await settle(page, state.config.busySelectors);
-      let how = `clicked the first row's ${found.how}`;
-      // Some grids open a record on double-click only.
-      if (page.url().split("#")[0] === urlBefore.split("#")[0] && !state.isLoginUrl(page.url()) && await target.isVisible().catch(() => false)) {
-        await target.dblclick({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+      // Try each likely spot until one opens the record; the list is reloaded between tries if a click changed it.
+      let how = "";
+      for (let k = 0; k < Math.max(1, found.spots); k++) {
+        const target = page.locator(`[data-adap-row="${k}"]`).first();
+        if (!(await target.isVisible().catch(() => false))) break;
+        await target.click({ timeout: state.config.actionTimeoutMs }).catch(() => {});
         await settle(page, state.config.busySelectors);
-        how += ", then double-clicked it";
+        how += `${how ? "; " : ""}clicked spot ${k + 1} of ${found.spots}`;
+        if (page.url().split("#")[0] !== urlBefore.split("#")[0] || state.isLoginUrl(page.url())) break;
+      }
+      // Some grids open a record on double-click only.
+      const first = page.locator('[data-adap-row="0"]').first();
+      if (page.url().split("#")[0] === urlBefore.split("#")[0] && !state.isLoginUrl(page.url()) && await first.isVisible().catch(() => false)) {
+        await first.dblclick({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+        await settle(page, state.config.busySelectors);
+        how += ", then double-clicked the first";
       }
       if (state.isLoginUrl(page.url())) { state.sessionExpired = true; return; }
       const urlChanged = page.url().split("#")[0] !== urlBefore.split("#")[0];

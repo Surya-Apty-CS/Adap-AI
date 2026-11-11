@@ -602,3 +602,25 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Alternatives considered:** a `--pages` option naming the pages to probe. More control, but someone has to know which pages are missing; the coverage report already knows, and resume derives the same set from the run itself.
 
 **Verification:** typecheck clean, unit 166/166, e2e 20/20. On the demo app: a full run, then `--resume` reused 11 pages and 15 clicks, and retried only the 11 clicks that had failed. On the latest customer-sandbox run, the resume would retry 19 clicks.
+
+
+---
+
+## 2026-11-11 — Gap-filling resume on the customer sandbox: record pages reached; menu clicks and row clicks hardened
+
+**Result of the resume:** 37 pages (was 29), 7,740 elements, 459 clicks. Six record pages opened for the first time (contact, company, property overview, invoice, event, inventory location), plus Edit Property. Stories: 18 process and 7 page stories added as drafts; coverage went from 26 to 40 draft cells.
+
+**What the record pages taught:** a record page is itself the edit form (fields + Save); there is no separate Edit button. Record actions (Delete, Print, Email, Add Credit Memo, Edit Property) sit in a **More** pop-up menu. Coverage reports "no Edit on the record page" for these; the stories cover edit as "change the fields, Save".
+
+| Problem | Cause | Fix |
+|---|---|---|
+| Pop-up menu items (Add Purchase Receipt, New Payment, the dashboard New menu) still not clicked: "not found" or a 30 s timeout | PrimeNG pop-up menus get generated ids (`pn_id_42_1`) that differ each time the menu opens, and close on any scroll, which Playwright's click does | Menu items, options: clicked inside the page by role + exact label when exactly one visible item matches (`CLICK_MENU_ITEM_JS`, a string for the `__name` reason), no scrolling; waits briefly if the menu is still opening. If the menu closed before the item could be clicked, the parent is opened once more |
+| Lists where a row click opened nothing (Opportunities, Work Tickets, Payments, Receipts …) | Only the first text cell was clicked; these grids open a record from one specific cell | Up to 4 spots in the first row, best first: a real link, text with a pointer cursor (not a checkbox / button / menu), then text cells in column order; stops at the first that navigates. Email and phone links are never clicked |
+| Resume didn't retry those lists | A list counted as done once a row click ran, even if it opened nothing | Done only when a record page was opened |
+| Coverage counted "Create Metric" as creating an opportunity | Any visible "Create …" counted | List customizations (metric, list, filter, view, column, report) are excluded |
+
+**Alternatives considered:** for menus, keyboard navigation (open, arrow down to the item, Enter) works without labels but depends on item order, which differs per page and per user permission. Dispatching the click on the item's content element in the page is what a person's click does, minus the scroll.
+
+**Not written on purpose:** a story for "Delete As Needed Tickets" (a bulk delete), and for Delete Invoice (discovery did not see which menu opens it). Stories for deletes are low or medium confidence: discovery never clicks Delete, so what the app asks after it is listed as an open question in each story.
+
+**Verification:** typecheck clean, unit 166/166, e2e 20/20. Menu click and row spots checked under tsx against a menu that closes on scroll and a grid that opens only from its second column.
