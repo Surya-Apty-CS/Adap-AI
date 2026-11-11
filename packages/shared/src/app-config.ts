@@ -99,6 +99,8 @@ export const DiscoveryConfig = z.object({
   maxPages: z.number().int().default(20),
   maxExamplesPerTemplate: z.number().int().default(2),
   maxSafeProbesPerPage: z.number().int().default(6),
+  /** Forms to open per page ("New …", "Add …", "Edit"; including those inside menus). Never saved. */
+  maxFormOpenersPerPage: z.number().int().default(20),
   /** Extra probes per page that only reveal UI (filter/sort/menu panels, tabs, dropdown options). */
   maxRevealProbesPerPage: z.number().int().default(8),
   /** How deep to follow what a reveal opens (Filter → Add Filter → field dropdown = 3). 0 turns drill-down off. */

@@ -534,3 +534,35 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **State before the next run (customer sandbox):** 120 cells; 25 draft stories, 6 discovered without a story, 89 not reached (mostly view/edit on record pages and the New-menu forms).
 
 **Verification:** unit 166/166, e2e 20/20. The row-opening step is exercised only by a real app whose rows aren't links (the demo's rows are links).
+
+---
+
+## 2026-11-11 — Learning handbook, phase 1 (index, architecture guide, glossary)
+
+**What:** `docs/learning-handbook/` with `README.md` (roadmap, chapter index, stack table), `ARCHITECTURE_GUIDE.md` (components, routes, DB schema, Mermaid flows for ask / guide / re-plan / content / discovery / stories, implemented vs FUTURE CONCEPT) and `PROJECT_GLOSSARY.md`. Chapters follow later, one at a time.
+
+**How:** written from a read of the code at `64069ba` (not from POC.md, whose layout and stack differ from what was built: no WXT, Fastify, Drizzle or pgvector). Only demo-CRM and neutral examples; no tenant data.
+
+**Why:** a study and interview-prep guide grounded in the real implementation. **Alternatives:** generating docs from TSDoc (covers API surface, not reasoning or flows); extending POC.md (it's a design document and should stay one).
+
+**Open:** the requested outline has React and Next.js chapters, but the codebase uses neither; awaiting a decision on chapters 4–5.
+
+**Update (same day):** decision on chapters 4–5: option C, meaning chapters on the MV3 extension and framework-free frontend, each ending with a React / Next.js comparison marked FUTURE CONCEPT. Chapter 1 written, with `EXERCISE_SOLUTIONS.md`. The coding solutions were executed; the exercise 1.8 test file passed 5/5 against the server and was then removed, so the exercise stays open.
+
+---
+
+## 2026-11-11 — Second whole-app run: why records and menu forms weren't opened
+
+**Run:** 28 pages, 4,795 elements, 230 safe clicks, no logout; nothing lost against the previous run. Forms reached: New Contact, New Property, Log Event, the dashboard's New Issue dialog, and the New menus (activity types, payment / credit memo, purchase receipt / credit).
+
+| Problem | Cause (from the run data) | Fix |
+|---|---|---|
+| 0 records opened from lists; and no trace of why | Attempts that found nothing or failed were only logged to the terminal | Every attempt is stored as an interaction with the reason (no list / clicked link, cell or row / double-clicked / error); failed attempts are retried on `--resume`. The row's link is clicked when it has one (the crawl hadn't reached those records either); a double-click is tried when a single click changes nothing |
+| "Add Purchase Receipt" / "Add Purchase Credit" timed out | Floating menu items can close when Playwright scrolls them into view | Menu items and options: short normal click, then a click inside the page (`domClick`, no scrolling) |
+| Menu forms on the dashboard's New menu not followed | Form openers shared the general 4-per-page budget | Separate budget for form openers (`maxFormOpenersPerPage`, default 20); app-wide menu forms opened once per label across the app (the menu is on every page) |
+| Scoped crawl test went beyond its scope once records were opened | Opening a record is following a link | Skipped for scoped crawls at depth 0 |
+| Coverage counted sort chips ("Press DELETE to remove"), "Remove Operations Manager", "Delete List" as record deletion | Too broad a destructive match | Record deletion = Delete / Archive / Deactivate, excluding sort chips, lists, tags and filters |
+
+**Stories:** 11 process + 6 page stories (drafts). Every reached cell of the coverage matrix now has a story; 76 cells still need the next run (record pages: view / edit / delete; menu-based create forms). Personal names seen in user pickers (for example "Assigned To" options) stay in tenant data and are not written into stories.
+
+**Verification:** unit 166/166, e2e 20/20 (the demo now exercises opening records via row links).

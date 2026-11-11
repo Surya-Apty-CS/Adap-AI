@@ -151,7 +151,11 @@ async function act(
   const value = spec.value ?? "";
   try {
     const t = loc.target;
-    if (spec.action === "click") await t.click({ timeout });
+    if (spec.action === "click") {
+      // Floating menus/option lists can close when Playwright scrolls an item into view: click it in the page.
+      if (["menuitem", "option", "menuitemcheckbox", "menuitemradio"].includes(el.role)) await t.click({ timeout: Math.min(timeout, 4000) }).catch(() => t.domClick());
+      else await t.click({ timeout });
+    }
     else if (spec.action === "fill") await t.fill(value, { timeout });
     else if (spec.action === "select") await t.selectOption({ label: value }, { timeout });
     else if (spec.action === "check") await t.check({ timeout });
@@ -294,18 +298,19 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   }
 
   type Cand = { pg: (typeof pages)[number]; el: UIElement; kind: ProbeKind; prio: number; path: string[] };
-  const budget = new Map<string, { main: number; reveal: number }>();
+  // Separate budgets: forms (every "New …"/"Add …"/"Edit" deserves opening), UI reveals, everything else.
+  const budget = new Map<string, { main: number; reveal: number; forms: number }>();
   const spend = (pageId: string, kind: ProbeKind) => {
     const b = budget.get(pageId)!;
-    const reveal = kind === "reveal" || kind === "peek";
-    if (reveal ? b.reveal <= 0 : b.main <= 0) return false;
-    if (reveal) b.reveal--; else b.main--;
+    const key = kind === "opener" ? "forms" : kind === "reveal" || kind === "peek" ? "reveal" : "main";
+    if (b[key] <= 0) return false;
+    b[key]--;
     return true;
   };
   const queue: Cand[] = [];
   for (const pg of pages) {
     const done = state.interactions.filter((i) => i.source === "safe-probe" && i.pageId === pg.id && i.decision === "executed").length;
-    budget.set(pg.id, { main: Math.max(0, state.config.maxSafeProbesPerPage - done), reveal: state.config.maxRevealProbesPerPage });
+    budget.set(pg.id, { main: Math.max(0, state.config.maxSafeProbesPerPage - done), reveal: state.config.maxRevealProbesPerPage, forms: state.config.maxFormOpenersPerPage });
     const prio = pagePriority(pg);
     for (const id of pg.elementIds) {
       const el = state.elements.get(id)!;
@@ -316,9 +321,16 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
   queue.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || b.prio - a.prio);
   log(`  ${queue.length} probe candidate(s): ${KIND_ORDER.map((k) => `${queue.filter((c) => c.kind === k).length} ${k}`).join(", ")}`);
 
+  // Menu items that open forms ("New Appointment" in the app-wide New menu) are the same form on every page:
+  // open each label once across the app.
+  const formMenuLabel = (e: UIElement) => (e.role === "menuitem" && isMenuFormOpener(e.role, e.accessibleName) ? e.accessibleName.trim().toLowerCase() : null);
+  const openedMenuForms = new Set(state.interactions.filter((i) => i.decision === "executed" && i.targetElementId)
+    .map((i) => state.elements.get(i.targetElementId!)).map((e) => (e ? formMenuLabel(e) : null)).filter((x): x is string => !!x));
   while (queue.length) {
     const c = queue.shift()!;
-    if (tried.has(c.el.id) || !spend(c.pg.id, c.kind)) continue;
+    const menuLabel = formMenuLabel(c.el);
+    if (tried.has(c.el.id) || (menuLabel && openedMenuForms.has(menuLabel)) || !spend(c.pg.id, c.kind)) continue;
+    if (menuLabel) openedMenuForms.add(menuLabel);
     tried.add(c.el.id);
     const url = new URL(c.pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href;
     try {
@@ -354,16 +366,18 @@ export async function runSafeProbes(state: RunState, page: PwPage, log: Log): Pr
  * is "first row of the list". Lists whose rows are links (already crawled) are skipped.
  */
 async function openRecords(state: RunState, page: PwPage, log: Log): Promise<void> {
+  // Opening a record is following a link: a scoped crawl at depth 0 stays on its own pages.
+  if (state.config.crawl === "scoped" && state.config.relatedDepth < 1) return;
   const lists = [...state.pages.values()].filter((p) => !p.urlTemplate.includes("{") && p.discoveredVia !== "record-open" && p.discoveredVia !== "observed-navigation"
     && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href)
-    && !state.interactions.some((i) => i.pageId === p.id && i.targetQuery?.role === "row"));
+    && !state.interactions.some((i) => i.pageId === p.id && i.targetQuery?.role === "row" && i.decision === "executed")); // failed attempts are retried
   let n = Math.max(0, ...state.interactions.map((i) => Number(/^int_row-(\d+)$/.exec(i.id)?.[1] ?? 0)));
   for (const pg of lists) {
     try {
       await page.goto(new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href, { waitUntil: "domcontentloaded" });
       await settle(page, state.config.busySelectors);
       if (state.isLoginUrl(page.url())) { state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return; }
-      // In the page: the first visible data row of a grid/table whose rows are not links; mark a cell to click.
+      // In the page: the first visible data row of a grid/table; mark what to click (its link, else its first text cell).
       const found = await page.evaluate(() => {
         const vis = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
         document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
@@ -371,26 +385,37 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
           vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && (r.textContent ?? "").trim().length > 0
           && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
         const row = rows[0];
-        if (!row) return "no-list";
-        if (row.querySelector("a[href]:not([href^='javascript']):not([href='#'])")) return "row-links";
+        if (!row) return { how: "no-list", rows: 0 };
+        const link = row.querySelector("a[href]:not([href^='javascript']):not([href='#'])");
         const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => vis(c) && (c.textContent ?? "").trim() && !c.querySelector("input, button, [role=checkbox]"));
-        (cells[0] ?? row).setAttribute("data-adap-row", "1");
-        return "marked";
-      }).catch(() => "error");
-      if (found !== "marked") continue;
+        (link ?? cells[0] ?? row).setAttribute("data-adap-row", "1");
+        return { how: link ? "row-link" : cells[0] ? "cell" : "row", rows: rows.length };
+      }).catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0 }));
+      const record = (decision: UserInteraction["decision"], reason: string) => {
+        state.interactions.push({ id: `int_row-${++n}`, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
+          action: "click", risk: "safe", decision, decisionReason: reason });
+        return `int_row-${n}`;
+      };
+      if (found.how !== "row-link" && found.how !== "cell" && found.how !== "row") { record("skipped-target-not-found", `No record list found (${found.how}).`); continue; }
       const obsId = state.newObservationId();
       const urlBefore = page.url();
       const before = await snapshot(state, page, obsId);
-      await page.locator("[data-adap-row]").first().click({ timeout: state.config.actionTimeoutMs });
+      const target = page.locator("[data-adap-row]").first();
+      await target.click({ timeout: state.config.actionTimeoutMs });
       await settle(page, state.config.busySelectors);
+      let how = `clicked the first row's ${found.how}`;
+      // Some grids open a record on double-click only.
+      if (page.url().split("#")[0] === urlBefore.split("#")[0] && !state.isLoginUrl(page.url()) && await target.isVisible().catch(() => false)) {
+        await target.dblclick({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+        await settle(page, state.config.busySelectors);
+        how += ", then double-clicked it";
+      }
       if (state.isLoginUrl(page.url())) { state.sessionExpired = true; return; }
       const urlChanged = page.url().split("#")[0] !== urlBefore.split("#")[0];
-      const { page: target, isNew } = urlChanged ? state.pageFor(page.url(), "observed-navigation") : { page: pg, isNew: false };
-      if (urlChanged && isNew) target.discoveredVia = "record-open";
+      const { page: tpg, isNew } = urlChanged ? state.pageFor(page.url(), "observed-navigation") : { page: pg, isNew: false };
+      if (urlChanged && isNew) tpg.discoveredVia = "record-open";
       const after = await snapshot(state, page, obsId);
-      const id = `int_row-${++n}`;
-      state.interactions.push({ id, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
-        action: "click", risk: "safe", decision: "executed", decisionReason: "Opened the first record of the list (navigation only)." });
+      const id = record("executed", `Opened the first record of the list (navigation only): ${how}; ${found.rows} row(s) visible.`);
       state.observations.push({
         id: obsId, kind: "interaction", at: new Date().toISOString(), interactionId: id,
         before: { pageId: pg.id, url: sanitizedUrl(urlBefore), urlTemplate: pg.urlTemplate, title: pg.title, visibleElementCount: before.visible.size },
@@ -408,7 +433,10 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
       if (after.pageId !== pg.id) state.onPageUpdated?.(after.pageId);
     } catch (e) {
       if (e instanceof SessionExpiredError || state.sessionExpired) { log("    ✗ session expired while opening records: stopping."); return; }
-      log(`    ✗  opening a record on ${pg.urlTemplate} failed, continuing: ${(e as Error).message.split("\n")[0]}`);
+      const msg = (e as Error).message.split("\n")[0]!;
+      state.interactions.push({ id: `int_row-${++n}`, source: "safe-probe", pageId: pg.id, targetElementId: null, targetQuery: { role: "row", name: "first row of the list", match: "exact" },
+        action: "click", risk: "safe", decision: "skipped-target-not-found", decisionReason: `Opening a record failed: ${msg}` });
+      log(`    ✗  opening a record on ${pg.urlTemplate} failed, continuing: ${msg}`);
     }
   }
 }

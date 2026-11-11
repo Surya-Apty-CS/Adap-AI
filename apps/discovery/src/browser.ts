@@ -110,6 +110,8 @@ export interface ActTarget {
   selectOption(v: { label: string }, o: { timeout: number }): Promise<unknown>;
   check(o: { timeout: number }): Promise<void>;
   typeSlowly(v: string, delay: number): Promise<void>;
+  /** Click in the page without scrolling or actionability checks (floating menus that close on scroll). */
+  domClick(): Promise<void>;
 }
 
 /**
@@ -138,6 +140,7 @@ export async function targetFor(page: Page, el: UIElement, selectors: SelectorCa
         selector: s,
         target: {
           click: (o) => handle.click(o),
+          domClick: () => handle.evaluate((n) => (n as HTMLElement).click()),
           fill: (v, o) => handle.fill(v, o),
           selectOption: (v, o) => handle.selectOption(v, o),
           check: (o) => handle.check(o),
@@ -150,7 +153,7 @@ export async function targetFor(page: Page, el: UIElement, selectors: SelectorCa
   if (!rn) return null;
   const { role, name } = JSON.parse(rn.value) as { role: string; name: string };
   const loc = frame.getByRole(role as Parameters<Frame["getByRole"]>[0], { name, exact: true });
-  return { selector: rn, target: { click: (o) => loc.click(o), fill: (v, o) => loc.fill(v, o), selectOption: (v, o) => loc.selectOption(v, o), check: (o) => loc.check(o), typeSlowly: (v, delay) => loc.pressSequentially(v, { delay }) } };
+  return { selector: rn, target: { click: (o) => loc.click(o), domClick: () => loc.evaluate((n) => (n as HTMLElement).click()), fill: (v, o) => loc.fill(v, o), selectOption: (v, o) => loc.selectOption(v, o), check: (o) => loc.check(o), typeSlowly: (v, delay) => loc.pressSequentially(v, { delay }) } };
 }
 
 function findFrame(page: Page, path: FrameHop[]): Frame | null {

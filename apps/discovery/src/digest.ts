@@ -94,6 +94,7 @@ export function pageDigest(src: DigestSource, pageId: string, opts: { includeNav
   ];
   const tried = src.interactions.filter((i) => i.pageId === pg.id && i.source === "safe-probe" && i.decision === "executed");
   if (!tried.length) out.push("- (nothing clicked on this page yet)");
+  for (const i of src.interactions.filter((x) => x.pageId === pg.id && x.targetQuery?.role === "row" && x.decision !== "executed")) out.push(`- first row of the list → not opened: ${i.decisionReason}`);
   for (const i of tried) {
     const o = obsByInt.get(i.id);
     if (!i.targetElementId && i.targetQuery?.role === "row" && o) {

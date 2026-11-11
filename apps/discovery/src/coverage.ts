@@ -55,7 +55,9 @@ export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Rec
     const recordTemplate = recordId ? pageById.get(recordId)!.urlTemplate : null;
     const recEls = recordId ? visibleOn(recordId) : [];
     const edit = recEls.find((e) => isEditOpener(e.role, e.accessibleName));
-    const del = [...recEls, ...els].find((e: UIElement) => classifyRisk(e) === "destructive" && !/log ?out|sign ?out/i.test(e.accessibleName));
+    // Deleting the record itself: not sort chips ("Press DELETE to remove"), field removals, tags or saved lists.
+    const del = [...recEls, ...els].find((e: UIElement) => classifyRisk(e) === "destructive" && /^(delete|archive|deactivate)\b/i.test(e.accessibleName.trim())
+      && !/press|list|tag|filter|sort|log ?out|sign ?out/i.test(e.accessibleName));
     const tools = ["Filter", "Sort", "Group", "Display"].filter((t) => els.some((e) => e.accessibleName.trim() === t));
     const cell = (seen: boolean, detail: string, op: Op, template = p.urlTemplate): Cell => ({ seen, detail, stories: storyFor(template, op) });
     return {
