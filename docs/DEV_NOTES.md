@@ -892,3 +892,53 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Stories:** purchase receipt and payment stories completed (back to draft for approval, since they changed); new drafts for opening and editing opportunities, opening work tickets and scheduling them, and page stories for the purchase receipt form, opportunity details and work ticket details.
 
 **Verification:** row finder checked under tsx on a grid with a totals row and a status badge (it picks the name); typecheck clean; unit 176/176; e2e 24/24.
+
+
+---
+
+## 2026-11-12 — Balloons hide when the app covers the target; arrow towards the target
+
+**Why:** studying the reference DAP player's balloon showed two techniques worth having.
+- *Hiding when covered:* a 3×3 grid of `elementsFromPoint` hit-tests hides the balloon when something covers the target.
+- *An arrow:* the card points at its target.
+
+It also showed a flaw to avoid. That player hides the balloon but keeps drawing the highlight or spotlight, so when an app modal opens over the target, the coloured box sits on top of the modal.
+
+**What (`overlay.ts`):**
+- *`exposure()`:* samples a 3×3 grid over the *visible* part of the target (after clipping by scroll containers and the viewport). If less than 70% of the points that could be judged hit the target, it counts as covered, and the ring, the dim, the card and its arrow all hide together (`data-covered`). They come back when the cover goes away. This runs every 200 ms, not every frame.
+- *What counts as the target being hit:* the target itself, something inside it, an ancestor (shadow-host retargeting), or one of the field's own parts.
+  - "Own part" means inside the field's wrapper *and* within the field's bounds (±8px): floating labels, calendar buttons.
+  - The bounds check matters: a modal appended to `<body>` is never "part of" a button whose parent is `<body>`.
+- *What is never treated as cover:* our own `adap-guide` hosts, and points inside the field's own open popup (its dropdown or calendar), which are skipped.
+- *If nothing could be judged, nothing is hidden.*
+- *Arrow:* a 12px rotated square on the card edge facing the target (all four sides), clamped to stay within the card's edges and level with the target's centre. It follows the warning colour and dark mode. It is hidden for the corner fallback, for off-screen targets and for covered targets.
+
+**Alternatives considered:**
+- Hiding the card only, like the reference player: rejected because of the flaw above.
+- Lowering our z-index under app modals: rejected, because we can't know the app's stacking contexts, and the card must stay above normal content.
+- An `IntersectionObserver`: rejected, because it reports clipping, not overlap by other elements.
+
+**Reference player (not changed here):** the same fix for that player is a one-file patch, made with its own Prettier and checked with `git apply --check`, and kept outside both repos. It renders `HighlightElement` in `AttachedWorkflowStep.tsx` only while `isVisible !== false`, which is the same flag that already hides the balloon. Only the player's attached step passes that flag. Studio, the admin theme previews and the read-only renderers don't pass it, so they are unaffected, and steps with "show when outside viewport" always pass `true`.
+
+**Verification:**
+- Browser harness 51/51. The new checks cover:
+  - an app modal over the target hides the card, ring, dim and arrow, the modal's button stays clickable, and everything returns when the modal closes;
+  - a body-level target under a body-level modal;
+  - a sticky header over the target;
+  - a floating label is not cover; the field's own dropdown over it is not cover; a target in a shadow root;
+  - the arrow is on the card side facing the field and level with it.
+- Unit tests 176/176. Extension end-to-end test 14/14. Typecheck clean.
+- Nothing committed.
+
+
+---
+
+## 2026-11-12 — Second bridge session: records open on every list; list-tool fields named by rule
+
+**Run:** resumed with `--wait-login`, the event scenarios only (`--only`), and `--assist`. With the totals-row fix, records opened automatically on Opportunities, Work Tickets, Invoice Batches, Payments (a credit memo) and Deposits. Knowledge version 14: 43 pages, 10,467 elements.
+
+**Field names:** of the ~407 visible fields with no usable label, about 95% were the same controls in each list's tool panels. The reviewer checked the Display panel on screen (each column row has a Display caption box, then a Format box) and named them by rule: Column display name / Column format, Add a column, Filter field / Filter value, Sort by, Group by (396 fields). A live check of the property form showed that the stored "above" hint of its last field was wrong ("Snow Revenue: Option 2" for Mow Sqft), which is why last-of-form hints are confirmed on screen before use. 473 reviewed labels in all; 12 visible fields remain unnamed.
+
+**Still open:** the event form's Branch picker didn't offer the branch the scenario names when opened (a multi-select?); the reviewer couldn't look because the run's `--assist-read-only` pattern covered every page under the invoicing path, including Log Event. Next run: limit the pattern to payments, invoices, batches, deposits and receivables. Where companies are created is still unknown.
+
+**Stories:** drafts for opening an invoice batch, a payment or credit memo, and a deposit.
