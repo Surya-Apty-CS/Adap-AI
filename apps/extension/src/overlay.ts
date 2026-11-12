@@ -18,6 +18,14 @@ const STYLE = `
 .ring.dim { box-shadow: 0 0 0 4px rgba(47,111,237,.25), 0 0 0 9999px rgba(15,23,42,.18); }
 .card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
 .card.warn { border-color: #d97706; }
+.card.covered, .arrow.covered { visibility: hidden; pointer-events: none; }
+.arrow { position: fixed; z-index: 2147483647; width: 12px; height: 12px; box-sizing: border-box; background: #fff; border: 0 solid #dfe3ea; transform: rotate(45deg); pointer-events: none; }
+.arrow[hidden] { display: none; }
+.arrow.up { border-top-width: 1px; border-left-width: 1px; }
+.arrow.down { border-bottom-width: 1px; border-right-width: 1px; }
+.arrow.left { border-left-width: 1px; border-bottom-width: 1px; }
+.arrow.right { border-top-width: 1px; border-right-width: 1px; }
+.arrow.warn { border-color: #d97706; }
 .jump { position: fixed; z-index: 2147483647; left: 50%; transform: translateX(-50%); font: 600 13px system-ui, sans-serif; padding: 7px 14px; border-radius: 999px; border: none; background: #2f6fed; color: #fff; box-shadow: 0 6px 18px rgba(15,23,42,.3); cursor: pointer; }
 .jump[hidden] { display: none; }
 .meta { font-size: 12px; color: #5d6678; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 8px; }
@@ -31,6 +39,8 @@ button.link { border: none; background: none; color: #5d6678; padding: 5px 4px; 
 @media (prefers-color-scheme: dark) {
   .card { background: #1d222b; color: #e6e9ef; border-color: #333a46; }
   .card.warn { border-color: #d97706; }
+  .arrow { background: #1d222b; border-color: #333a46; }
+  .arrow.warn { border-color: #d97706; }
   .meta, .detail, .opt { color: #a6aebb; }
   button { background: #262c37; color: #e6e9ef; border-color: #3a4250; }
   button.link { background: none; color: #a6aebb; }
@@ -112,6 +122,39 @@ function visibleBox(el: Element, r: DOMRect = el.getBoundingClientRect()): Box |
   return b.bottom - b.top >= 2 && b.right - b.left >= 2 ? b : null;
 }
 
+/**
+ * How much of the target's visible part is really exposed: a 3×3 grid of hit-tests (elementsFromPoint)
+ * over it, as a share of the points that could be judged. A point counts as exposed when the topmost
+ * page element there is the target, inside it, one of its own parts (siblings in its wrapper: a floating
+ * label, a calendar button) or an ancestor (shadow-host retargeting). Our balloons are skipped, and points
+ * on the field's own open popup aren't judged. 1 when nothing could be judged (never hide on doubt).
+ */
+function exposure(el: Element, seen: Box, popup: Box | null): number {
+  const root = el.getRootNode() as Document | ShadowRoot;
+  const probe = typeof root.elementsFromPoint === "function" ? root : document;
+  let judged = 0, exposed = 0;
+  for (let i = 0; i < 9; i++) {
+    const x = seen.left + ((seen.right - seen.left) * ((i % 3) + 0.5)) / 3;
+    const y = seen.top + ((seen.bottom - seen.top) * (Math.floor(i / 3) + 0.5)) / 3;
+    if (popup && x >= popup.left && x <= popup.right && y >= popup.top && y <= popup.bottom) continue;
+    let stack: Element[] = [];
+    try { stack = probe.elementsFromPoint(x, y); } catch { continue; }
+    const top = stack.find((e) => e.localName !== "adap-guide");
+    if (!top) continue;
+    judged++;
+    if (top === el || el.contains(top) || within(el, top) || ownPart(el, top)) exposed++;
+  }
+  return judged ? exposed / judged : 1;
+}
+
+/** A floating label or icon of the field itself: inside the field's wrapper and within the field's own bounds (a modal never is). */
+function ownPart(el: Element, top: Element): boolean {
+  const wrap = el.parentElement;
+  if (!wrap || /^(body|html)$/.test(wrap.localName) || !wrap.contains(top)) return false;
+  const a = el.getBoundingClientRect(), b = top.getBoundingClientRect();
+  return b.left >= a.left - 8 && b.right <= a.right + 8 && b.top >= a.top - 8 && b.bottom <= a.bottom + 8;
+}
+
 /** Comfortably visible: most of it shows (for targets taller/wider than the viewport, a viewport's worth). */
 function inView(el: Element): boolean {
   const r = el.getBoundingClientRect();
@@ -146,6 +189,10 @@ export class Balloon {
   private lastPopupCheck = 0;
   private lastAdopt = 0;
   private jump: HTMLButtonElement;
+  private arrow: HTMLDivElement;
+  /** Something of the app's (a modal, a menu, a sticky header) lies over the target: hide ring, dim and card. */
+  private covered = false;
+  private lastCoverCheck = 0;
   private userScrolled = false;
   private scrollTimer: ReturnType<typeof setTimeout> | undefined;
   private offs: (() => void)[] = [];
@@ -154,10 +201,11 @@ export class Balloon {
     this.host = document.createElement("adap-guide");
     this.host.id = id;
     this.root = this.host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><button class="jump" data-adap-jump hidden></button>`;
+    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
     this.ring = this.root.querySelector(".ring")!;
     this.card = this.root.querySelector(".card")!;
     this.jump = this.root.querySelector(".jump")!;
+    this.arrow = this.root.querySelector(".arrow")!;
     this.jump.addEventListener("click", (e) => { e.stopPropagation(); this.bringIntoView(true); });
     document.documentElement.append(this.host);
     // Engagement: a press or focus inside the target lifts the dim for the rest of the step.
@@ -188,6 +236,7 @@ export class Balloon {
     this.host.dataset.stepId = c.stepId;
     this.host.dataset.anchored = String(!!anchor);
     this.card.classList.remove("warn");
+    this.arrow.classList.remove("warn");
     this.card.innerHTML = `
       <div class="meta"><span>${esc(c.title)}</span><span>Step ${c.index + 1} of ${c.total}</span></div>
       <div class="instr" data-adap-instruction>${md(c.instruction)}${c.required ? "" : ' <span class="opt">(optional)</span>'}</div>
@@ -211,6 +260,7 @@ export class Balloon {
     this.host.dataset.kind = "info";
     this.host.dataset.anchored = String(!!anchor);
     this.card.classList.toggle("warn", c.tone === "warn");
+    this.arrow.classList.toggle("warn", c.tone === "warn");
     this.card.innerHTML = `
       <div class="meta"><span>${esc(c.title)}</span></div>
       ${c.lines.map((l, i) => `<div class="${i === 0 ? "instr" : "detail"}" ${i === 0 ? "data-adap-instruction" : ""}>${md(l)}</div>`).join("")}
@@ -308,6 +358,8 @@ export class Balloon {
     const vw = window.innerWidth, vh = window.innerHeight;
     const cw = this.card.offsetWidth || 300, ch = this.card.offsetHeight || 120;
     const r = this.anchor?.isConnected ? this.anchor.getBoundingClientRect() : null;
+    this.arrow.hidden = true; // shown below only when the card sits beside a visible target
+    this.setCovered(false);
     if (!r || (r.width === 0 && r.height === 0)) {
       this.ring.hidden = true;
       this.jump.hidden = true;
@@ -334,6 +386,15 @@ export class Balloon {
     this.jump.hidden = true;
     if (!this.engaged && within(deepActive(), this.anchor!)) this.engaged = true;
     const popup = this.openPopup(r);
+    // Covered by the app (a modal over the page, a menu, a sticky header): show nothing over it.
+    // Checked every 200 ms (9 hit-tests); the field's own popup and our own balloons never count as cover.
+    if (now - this.lastCoverCheck > 200) { this.lastCoverCheck = now; this.covered = exposure(this.anchor!, seen, popup) < 0.7; }
+    if (this.covered) {
+      this.ring.hidden = true;
+      this.ring.classList.remove("dim");
+      this.setCovered(true);
+      return;
+    }
     this.ring.hidden = false;
     // Dim only before the user engages and while nothing is open: popups must never sit behind the dim.
     this.ring.classList.toggle("dim", this.dim && !this.engaged && !popup);
@@ -355,7 +416,23 @@ export class Balloon {
       // Nothing fits beside it (huge target, small window): a corner clear of it, else the bottom-right corner.
       ?? [{ top: 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: 8 }, { top: 8, left: 8 }].find(fits)
       ?? { top: vh - ch - 8, left: vw - cw - 8 };
-    this.place(pick.top, pick.left, vw, vh, cw, ch);
+    const at = this.place(pick.top, pick.left, vw, vh, cw, ch);
+    // Arrow from the card's edge towards the target (not for the corner fallback).
+    const side = pick === below ? "up" : pick === above ? "down" : pick === right ? "left" : pick === left ? "right" : null;
+    if (side) {
+      const cx = (seen.left + seen.right) / 2, cy = (seen.top + seen.bottom) / 2;
+      const clampX = Math.min(Math.max(cx, at.left + 16), at.left + cw - 16), clampY = Math.min(Math.max(cy, at.top + 16), at.top + ch - 16);
+      const [x, y] = side === "up" ? [clampX, at.top] : side === "down" ? [clampX, at.top + ch] : side === "left" ? [at.left, clampY] : [at.left + cw, clampY];
+      this.arrow.className = `arrow ${side}${this.card.classList.contains("warn") ? " warn" : ""}`;
+      Object.assign(this.arrow.style, { left: `${x - 6}px`, top: `${y - 6}px` });
+      this.arrow.hidden = false;
+    }
+  }
+
+  private setCovered(on: boolean): void {
+    this.card.classList.toggle("covered", on);
+    this.arrow.classList.toggle("covered", on);
+    this.host.dataset.covered = String(on);
   }
 
   private isField(): boolean {
@@ -365,9 +442,10 @@ export class Balloon {
     return /^(combobox|textbox|searchbox|listbox|spinbutton)$/.test(a.getAttribute("role") ?? "") || a.getAttribute("contenteditable") === "true";
   }
 
-  private place(top: number, left: number, vw: number, vh: number, cw: number, ch: number): void {
+  private place(top: number, left: number, vw: number, vh: number, cw: number, ch: number): { top: number; left: number } {
     const t = Math.max(8, Math.min(top, vh - ch - 8)), l = Math.max(8, Math.min(left, vw - cw - 8));
     Object.assign(this.card.style, { top: `${t}px`, left: `${l}px` });
+    return { top: t, left: l };
   }
 
   destroy(): void {
