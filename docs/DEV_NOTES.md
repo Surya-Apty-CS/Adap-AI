@@ -859,3 +859,16 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Alternatives considered:** pausing discovery for an answer on every unlabeled field (slow: hundreds of round trips); labels applied only after the run (works, but the bridge lets the reviewer also open what the tool skipped while the session is alive); hot-reloading scanner code mid-run (fragile; rescan does the same safely).
 
 **Verification:** typecheck clean; unit 176/176; e2e 24/24 (with the extension work of the other session). Bridge driven end to end on the demo app (navigate, fill, a refused destructive text click, screenshot, done → screenshots removed). Resume + rescan on the demo re-read 11/11 pages with the same 134 elements.
+
+
+---
+
+## 2026-11-12 — Label hints are for review only; runs survive a logout (--wait-login)
+
+**Label hints:** the first re-read of the customer sandbox (resume --rescan) showed that using a caption left of / above a field as its label is wrong too often: the text above a list's search box is the page's tab or navigation link ("Contacts", "Invoicing Assistant"). 93 visible fields (130 counting hidden ones) were named that way and went into knowledge version 11. Fixes: hints are collected but never used as the label automatically (a reviewer, or the API later, picks); links, tabs, navigation, headers and headings are never candidates. The saved run was cleaned (those 130 automatic names removed, hints kept) and the knowledge republished as version 12.
+
+**Logouts:** the sandbox ends the session about 17 minutes after login, which stopped the run in the middle of probing (and before scenarios and the assist bridge). `--wait-login <min>` opens the run's browser visibly; when the app shows its login page (crawl, probes, record opening, scenarios, bridge), the run pauses and waits for the user to log in in that window. It then saves the renewed session (cookies, localStorage, sessionStorage), skips only the interrupted action, and continues; when nobody logs in in time it stops and saves as before. Passwords are never stored or typed by the tool.
+
+**Alternatives considered:** storing credentials and logging in automatically (rejected: no passwords in the tool); asking the customer to lengthen the sandbox session (still worth asking, it would make runs unattended); restarting with --resume after every logout (works, but each restart costs the session's first minutes and loses the bridge).
+
+**Verification:** a local app that logs out after a few page loads, with a login page that logs in again after 3 s (standing in for the user): the crawl paused, resumed, and reached all 4 pages (it stopped at 2 before). Typecheck clean; unit 176/176; e2e 24/24.

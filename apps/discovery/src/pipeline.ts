@@ -28,6 +28,8 @@ export async function runPipeline(
     assist?: { dir: string; readOnly?: RegExp | null; idleMinutes?: number };
     /** --resume --rescan: re-read every known page with the current scanner (new label search, options) before probing. */
     rescan?: boolean;
+    /** --wait-login <min>: when the app logs out mid-run, wait this long for the user to log in again in the (visible) browser. */
+    waitLoginMinutes?: number;
     /** Write a readable digest per page here while discovery runs (for whoever writes the stories). */
     digestDir?: string | null } = {},
 ): Promise<PipelineResult> {
@@ -79,7 +81,33 @@ export async function runPipeline(
       await page.waitForTimeout(1500); // single-page apps redirect to their login page from script, after load
       const landed = new URL(page.url());
       const onLogin = config.auth.loginPathPattern && new RegExp(config.auth.loginPathPattern, "i").test(landed.pathname);
-      if (landed.origin !== new URL(config.baseUrl).origin || onLogin)
+      if (opts.waitLoginMinutes) {
+        // Pause for the user to log in in this window whenever the app logs out (also right now, if it already did).
+        const auth = config.auth;
+        const origin = new URL(config.baseUrl).origin;
+        state.recoverSession = async (p) => {
+          log(`    ⏸  The app logged out. Log in again in the discovery browser window (waiting up to ${opts.waitLoginMinutes} min)…`);
+          const until = Date.now() + opts.waitLoginMinutes! * 60_000;
+          while (Date.now() < until) {
+            await p.waitForTimeout(2000);
+            const u = new URL(p.url());
+            if (u.origin === origin && !state.isLoginUrl(u.href)) {
+              await p.waitForTimeout(2500); // let the app finish its post-login redirects
+              if (state.isLoginUrl(p.url())) continue;
+              // Keep the renewed session for later runs (cookies + localStorage, and sessionStorage).
+              await ctx.storageState({ path: auth.storageStatePath }).catch(() => {});
+              const items = await p.evaluate<Record<string, string>>(SESSION_ITEMS_JS).catch(() => ({}));
+              writeFileSync(auth.storageStatePath.replace(/\.json$/, ".session.json"), JSON.stringify({ origin, items }), { mode: 0o600 });
+              state.sessionExpired = false;
+              log("    ▶  logged in again: continuing");
+              return true;
+            }
+          }
+          log("    ✗ nobody logged in in time.");
+          return false;
+        };
+        if ((landed.origin !== origin || onLogin) && !(await state.recoverSession(page))) throw new Error("Not logged in, and nobody logged in in time.");
+      } else if (landed.origin !== new URL(config.baseUrl).origin || onLogin)
         throw new Error(`Saved session is not logged in (landed on ${landed.origin}${landed.pathname}). Run \`${config.auth.loginCommand}\` again.`);
       log("    session OK");
     }
@@ -170,3 +198,6 @@ async function rescanPages(state: RunState, page: Page, log: (s: string) => void
   }
   log(`  re-read ${done}/${pages.length} page(s)`);
 }
+
+/** In the page (a string: see FIND_FIRST_ROW_JS in observe.ts): the app's sessionStorage, saved with the session. */
+const SESSION_ITEMS_JS = `(() => { const o = {}; for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); o[k] = sessionStorage.getItem(k) || ""; } return o; })()`;

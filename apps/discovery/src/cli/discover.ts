@@ -2,6 +2,7 @@
  * pnpm discover [--tenant <id> --app <appId>] [--provider auto|deterministic|anthropic] [--headed] [--base-url URL] [--out DIR] [--resume]
  * Without --app: the built-in demo CRM. With it: the tenant's application config from the database.
  * --resume: continue from output/<app>/latest (skip the crawl, run only the probes/scenarios not done yet).
+ * --wait-login <min>: visible browser; when the app logs out, wait for the user to log in again in that window, then continue.
  * --assist [--assist-read-only <regex>] [--assist-idle <min>]: a reviewer works alongside: unlabeled fields are
  *   queued live (tenant-data/<t>/<app>/live/gaps.jsonl), then the browser stays open for commands (live/commands.jsonl).
  * Starts the demo CRM in-process unless --base-url points at a running instance.
@@ -65,7 +66,8 @@ try {
   if (assistDir) mkdirSync(assistDir, { recursive: true, mode: 0o700 });
   const readOnly = opt("assist-read-only", "");
   const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, {
-    headed: flag("headed"), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir, rescan: flag("rescan"),
+    // --wait-login needs a window the user can log in to.
+    headed: flag("headed") || flag("wait-login"), ...(flag("wait-login") ? { waitLoginMinutes: Number(opt("wait-login", "10")) || 10 } : {}), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir, rescan: flag("rescan"),
     ...(resolved.isDemo ? {} : { loadLabels: () => loadLabels(resolved.tenant!, config.appId) }),
     ...(assistDir ? { assist: { dir: assistDir, readOnly: readOnly ? new RegExp(readOnly, "i") : null, idleMinutes: Number(opt("assist-idle", "60")) } } : {}),
   });

@@ -142,6 +142,8 @@ function captionLeaves(root: Element, self: Element, limit = 400): { el: Element
   for (let i = 0; i < all.length && out.length < limit; i++) {
     const e = all[i]!;
     if (e === self || e.contains(self) || e.closest(`${FIELD_SEL}, ${BUTTON}, [role=option], [role=menuitem], script, style, template`)) continue;
+    // Navigation, tabs, links and headings are page structure, not field captions.
+    if (e.closest('a, [role=link], [role=tab], [role=tablist], nav, [role=navigation], [role=banner], header, h1, h2, h3, h4, h5, h6, [role=heading]')) continue;
     // Cell text in a table or grid is data (a record's values), not a caption.
     if (dataCellOf(e) || e.closest('[role="row"]')) continue;
     let own = "";

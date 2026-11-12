@@ -66,7 +66,13 @@ export async function discoverPages(state: RunState, page: PwPage, log: (s: stri
     if (!resp || resp.status() >= 400) { log(`  skip ${url} (HTTP ${resp?.status() ?? "error"})`); continue; }
     await settle(page, cfg.busySelectors);
     if (new URL(page.url()).origin !== base.origin) { log(`  skip ${url}: redirected off-app to ${new URL(page.url()).origin} (session expired?)`); continue; }
-    if (cfg.auth?.loginPathPattern && new RegExp(cfg.auth.loginPathPattern, "i").test(new URL(page.url()).pathname)) {
+    const onLogin = () => !!cfg.auth?.loginPathPattern && new RegExp(cfg.auth.loginPathPattern, "i").test(new URL(page.url()).pathname);
+    // --wait-login: the user logs in again in the browser window, then this page is loaded again.
+    if (onLogin() && state.recoverSession && await state.recoverSession(page)) {
+      await page.goto(url, { waitUntil: "domcontentloaded" }).catch(() => null);
+      await settle(page, cfg.busySelectors);
+    }
+    if (onLogin()) {
       // The session expired (sandboxes may log out after a few minutes): stop and keep what we have.
       state.sessionExpired = true;
       log(`  ✗ session expired at ${template}: stopping discovery and saving what was collected (${state.pages.size} pages). Log in again to continue.`);
@@ -135,7 +141,11 @@ export function resolveLinkTargets(state: RunState): void {
 async function reloadCheck(state: RunState, page: PwPage, pageId: string, firstIds: string[]): Promise<void> {
   await page.reload({ waitUntil: "domcontentloaded" });
   await settle(page, state.config.busySelectors);
-  if (state.isLoginUrl(page.url())) { state.sessionExpired = true; return; } // the crawl loop stops at its next page
+  if (state.isLoginUrl(page.url())) {
+    // Logged in again (--wait-login): skip this page's reload check; otherwise the crawl loop stops at its next page.
+    if (!(state.recoverSession && await state.recoverSession(page))) state.sessionExpired = true;
+    return;
+  }
   const scans = await scanAllFrames(page, scanOptionsOf(state.config));
   const { ids } = state.identify(pageId, scans);
   const stableIds = firstIds.filter((id) => ids.includes(id)).length;

@@ -181,11 +181,11 @@ export function scanDocument(doc: Document = document, opts: ScanOptions = {}): 
       ...(FIELD_ROLES.has(role) && isPlaceholderName(name) ? (() => {
         const v = visualLabel(el);
         if (v) return { visualLabel: v };
-        // No caption by structure: look the way a person does (left / above), keep every candidate for review,
-        // and use a caption beside or above the field (with no other field in between) as its label.
+        // No caption by structure: collect candidates the way a person looks (left / above, DOM, placeholder,
+        // column header) for review. Not used as the label automatically: nearby text can be a page title,
+        // a tab or a nav link above a search box ("Contacts"), which would name the field wrongly.
         const hints = labelHints(el);
-        const geo = hints.find((h) => h.how === "left" || h.how === "above");
-        return hints.length ? { labelHints: hints, ...(geo ? { visualLabel: geo.text } : {}) } : {};
+        return hints.length ? { labelHints: hints } : {};
       })() : {}),
       ...(tag === "input" ? { inputType: (el as HTMLInputElement).type } : {}),
       aria,

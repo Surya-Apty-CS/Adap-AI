@@ -13,7 +13,7 @@ import type { Scenario } from "./config.js";
 import { priorityTerms, resolveLinkTargets } from "./discover.js";
 import { fieldLabel } from "./knowledge.js";
 import { classifyRisk, isEditOpener, isFormOpener, isMenuFormOpener } from "./risk.js";
-import { observed, type RunState, SessionExpiredError } from "./state.js";
+import { observed, type RunState, SessionExpiredError, SessionRecoveredError } from "./state.js";
 import { sanitizedUrl, toUrlTemplate } from "./url-template.js";
 import { appDateFormat, resolveValue } from "./values.js";
 
@@ -24,7 +24,10 @@ interface Snapshot { pageId: string; url: string; urlTemplate: string; title: st
 export async function snapshot(state: RunState, page: PwPage, obsIdForNewElements: string): Promise<Snapshot> {
   await settle(page, state.config.busySelectors);
   // Single-page apps often redirect to their login page from script after load: never scan or click a login page.
-  if (state.isLoginUrl(page.url())) { state.sessionExpired = true; throw new SessionExpiredError(page.url()); }
+  if (state.isLoginUrl(page.url())) {
+    if (state.recoverSession && await state.recoverSession(page)) throw new SessionRecoveredError();
+    state.sessionExpired = true; throw new SessionExpiredError(page.url());
+  }
   const { page: pg } = state.pageFor(page.url(), "observed-navigation");
   const scans = await scanAllFrames(page, scanOptionsOf(state.config));
   const { ids, visible } = state.register(pg.id, scans, observed([obsIdForNewElements], "first seen during an interaction"));
@@ -489,7 +492,10 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
     try {
       await page.goto(new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href, { waitUntil: "domcontentloaded" });
       await settle(page, state.config.busySelectors);
-      if (state.isLoginUrl(page.url())) { state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return; }
+      if (state.isLoginUrl(page.url())) {
+        if (state.recoverSession && await state.recoverSession(page)) continue; // this list is retried on the next resume
+        state.sessionExpired = true; log("    ✗ session expired while opening records: stopping."); return;
+      }
       // In the page: the first visible data row of a grid/table; mark what to click (its link, else its first text cell).
       const found = await page.evaluate<{ how: string; rows: number; spots: number }>(FIND_FIRST_ROW_JS)
         .catch((e: Error) => ({ how: `error: ${e.message.split("\n")[0]}`, rows: 0, spots: 0 }));
@@ -519,7 +525,10 @@ async function openRecords(state: RunState, page: PwPage, log: Log): Promise<voi
         await settle(page, state.config.busySelectors);
         how += ", then double-clicked the first";
       }
-      if (state.isLoginUrl(page.url())) { state.sessionExpired = true; return; }
+      if (state.isLoginUrl(page.url())) {
+        if (state.recoverSession && await state.recoverSession(page)) continue;
+        state.sessionExpired = true; return;
+      }
       const urlChanged = page.url().split("#")[0] !== urlBefore.split("#")[0];
       const { page: tpg, isNew } = urlChanged ? state.pageFor(page.url(), "observed-navigation") : { page: pg, isNew: false };
       if (urlChanged && isNew) tpg.discoveredVia = "record-open";

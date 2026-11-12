@@ -35,6 +35,11 @@ export class RunState {
   onPageUpdated: ((pageId: string) => void) | null = null;
   /** Called with the elements a scan found for the first time (the assist bridge's gap queue). */
   onNewElements: ((pageId: string, ids: string[]) => void) | null = null;
+  /**
+   * --wait-login: called when the app shows its login page mid-run. Resolves true once the user has logged in
+   * again in the run's own (visible) browser window; false when nobody did in time (the run then stops as before).
+   */
+  recoverSession: ((page: import("playwright").Page) => Promise<boolean>) | null = null;
   /** Pages the previous run already had (--resume): the crawl is skipped for them. */
   resumedFrom: string | null = null;
 
@@ -213,3 +218,8 @@ export class SessionExpiredError extends Error {
 export const observed = (observationIds: string[], note?: string): Evidence => ({
   provenance: "browser-observed", status: "observed", confidence: "high", observationIds, ...(note ? { note } : {}),
 });
+
+/** The session ended but the user logged in again: the interrupted action is skipped, the run continues. */
+export class SessionRecoveredError extends Error {
+  constructor() { super("The session ended and was renewed by logging in again; this action was skipped."); }
+}
