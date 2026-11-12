@@ -16,10 +16,13 @@ async function load() {
     document.getElementById("sub").textContent = "No run found. Run `pnpm discover` first.";
     return;
   }
+  // Stories, coverage and reviewed labels come from the database (viewer started with --tenant); optional.
+  D.review = await fetch("/data/review.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  D.labelById = Object.fromEntries((D.review?.labels ?? []).map((l) => [l.elementId, l]));
   D.pageById = by(D.pages); D.elById = by(D.elements); D.selById = by(D.selectors);
   D.obsByInt = Object.fromEntries(D.observations.filter((o) => o.kind === "interaction").map((o) => [o.interactionId, o]));
-  document.getElementById("sub").textContent = `${D.application.name} · ${D.application.environment} · run ${D.application.runId}`;
-  const tabs = { Overview: overview, Pages: pages, "Elements & selectors": elements, Interactions: interactions, "Story (baseline)": () => section(D.story.baseline, "baseline"), "AI suggestions": ai, "Unknowns & assumptions": unknowns, Validation: validation };
+  document.getElementById("sub").textContent = `${D.application.name} · ${D.application.environment} · run ${D.application.runId}${D.review ? "" : " · start with --tenant to see stories"}`;
+  const tabs = { Overview: overview, Stories: stories, Coverage: coverageTab, "Field names": fieldNames, Pages: pages, "Elements & selectors": elements, Interactions: interactions, "Story (baseline)": () => section(D.story.baseline, "baseline"), "AI suggestions": ai, "Unknowns & assumptions": unknowns, Validation: validation };
   const nav = document.getElementById("tabs");
   const show = (name) => {
     [...nav.children].forEach((b) => b.setAttribute("aria-selected", String(b.textContent === name)));
@@ -35,7 +38,58 @@ async function load() {
 }
 
 const pageName = (id) => { const p = D.pageById[id]; return p ? `${esc(p.urlTemplate)}` : `<span class="bad">${esc(id)}</span>`; };
-const elName = (id) => { const e = D.elById[id]; return e ? `${esc(e.role)} “${esc(e.accessibleName || "(unnamed)")}”` : `<span class="bad">${esc(id)}</span>`; };
+/** The name guidance uses: a reviewed label, else the accessible name (unless it is only a placeholder), else the caption beside the field. */
+const PLACEHOLDER = /^(select one|select|choose|--\s*none\s*--|none|search\.{0,3})$/i;
+const guidedName = (e) => D.labelById?.[e.id]?.label ?? (e.accessibleName && !PLACEHOLDER.test(e.accessibleName.trim()) ? e.accessibleName : e.visualLabel || "");
+const elName = (id) => { const e = D.elById[id]; return e ? `${esc(e.role)} “${esc(guidedName(e) || "(unnamed)")}”${D.labelById?.[id] ? ' <span class="chip ok">named by review</span>' : ""}` : `<span class="bad">${esc(id)}</span>`; };
+
+const STATUS = { approved: '<span class="chip ok">approved</span>', draft: '<span class="chip warn">draft</span>' };
+const needDb = () => `<div class="card muted">Start the viewer with <code>--tenant &lt;id&gt;</code> (and DATABASE_URL in .env) to see stories, coverage and field names from the database.</div>`;
+
+function stories() {
+  const r = D.review; if (!r?.stories) return needDb();
+  const st = (k) => STATUS[r.stories.status[k]] ?? STATUS.draft;
+  const procs = [...r.stories.processes].sort((a, b) => (r.stories.status[`process:${a.id}`] === "approved" ? 0 : 1) - (r.stories.status[`process:${b.id}`] === "approved" ? 0 : 1) || a.title.localeCompare(b.title));
+  const approved = procs.filter((p) => r.stories.status[`process:${p.id}`] === "approved").length;
+  const step = (x, i) => `<tr><td>${i + 1}</td><td>${esc(x.say).replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")}${x.optional ? ' <span class="chip">optional</span>' : ""}${x.repeatable ? ' <span class="chip">repeatable</span>' : ""}${x.expect ? `<br><span class="muted">→ ${esc(x.expect)}</span>` : ""}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ""}${x.options?.length ? `<br><span class="muted">Options: ${esc(x.options.join(", "))}</span>` : ""}</td>
+    <td>${esc(x.action)}</td><td>${x.target ? `${esc(x.target.role ?? "")} “${esc(x.target.label)}”${x.target.area ? `<br><span class="muted">in ${esc(x.target.area)}</span>` : ""}` : '<span class="muted">(user does it)</span>'}</td><td>${x.element?.selectors?.length ? '<span class="ok">selector + words</span>' : x.target ? '<span class="warn">words only</span>' : ""}</td></tr>`;
+  const card = (p) => `<details class="card"><summary><b>${esc(p.title)}</b> ${st(`process:${p.id}`)} <span class="chip">${esc(p.confidence ?? "")}</span> <span class="muted">${esc(p.startPage === "*" ? "any list page" : p.startPage)}</span></summary>
+    <p>${esc(p.summary)}</p>${p.description ? `<p class="muted">${esc(p.description)}</p>` : ""}
+    ${p.prerequisites?.length ? `<p><b>Before you start:</b> ${esc(p.prerequisites.join(" "))}</p>` : ""}
+    <table><tr><th>#</th><th>Step</th><th>Action</th><th>Target (on-screen words)</th><th>Found by</th></tr>${p.steps.map(step).join("")}</table>
+    ${p.outcome ? `<p><b>Outcome:</b> ${esc(p.outcome)}</p>` : ""}${p.tips?.length ? `<p><b>Tips:</b> ${esc(p.tips.join(" "))}</p>` : ""}
+    ${p.questions?.length ? `<div class="warn"><b>Open questions:</b><ul>${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}
+    <p class="muted">Asked as: ${esc((p.aliases ?? []).join(" · "))} · id <code>${esc(p.id)}</code></p></details>`;
+  const pageCard = (p) => `<details class="card"><summary><b>${esc(p.name)}</b> ${st(`page:${p.template}`)} <code class="muted">${esc(p.template)}</code></summary><p>${esc(p.purpose)}</p>
+    ${(p.areas ?? []).map((a) => `<h4>${esc(a.name)}</h4><p class="muted">${esc(a.purpose ?? "")}</p><table>${(a.controls ?? []).map((c) => `<tr><td>${esc(c.role ?? "")} “${esc(c.label)}”</td><td>${esc(c.meaning ?? "")}</td></tr>`).join("")}</table>`).join("")}</details>`;
+  return `<div class="stats"><div class="stat"><b>${procs.length}</b>process stories</div><div class="stat"><b class="ok">${approved}</b>approved (served to users)</div><div class="stat"><b class="warn">${procs.length - approved}</b>drafts</div><div class="stat"><b>${r.stories.pages.length}</b>page stories</div></div>
+    <p class="muted">Only approved stories are served to users. Approve with <code>pnpm stories approve --tenant … --app … [id …]</code>.</p>
+    <h2>Processes</h2>${procs.map(card).join("")}<h2>Pages</h2>${r.stories.pages.map(pageCard).join("")}`;
+}
+
+function coverageTab() {
+  const rows = D.review?.coverage; if (!rows) return needDb();
+  const OPS = ["create", "view", "edit", "delete", "find"];
+  const mark = (c) => (c.detail === "-" ? '<span class="muted">–</span>' : c.stories.some((s) => s.status === "approved") ? '<span class="ok">✅</span>' : c.stories.length ? '<span class="warn">📝</span>' : c.seen ? "👀" : '<span class="muted">·</span>');
+  const tip = (c) => esc(`${c.detail}${c.stories.length ? ` · stories: ${c.stories.map((s) => `${s.id} (${s.status})`).join(", ")}` : ""}`);
+  const cells = rows.flatMap((r) => OPS.map((op) => r.cells[op])).filter((c) => c.detail !== "-");
+  const n = (f) => cells.filter(f).length;
+  return `<div class="stats"><div class="stat"><b class="ok">${n((c) => c.stories.some((s) => s.status === "approved"))}</b>approved</div><div class="stat"><b class="warn">${n((c) => c.stories.length && !c.stories.some((s) => s.status === "approved"))}</b>draft story</div><div class="stat"><b>${n((c) => c.seen && !c.stories.length)}</b>discovered, no story</div><div class="stat"><b class="muted">${n((c) => !c.seen && !c.stories.length)}</b>not reached</div></div>
+    <p class="muted">✅ approved story · 📝 draft story · 👀 discovered, no story yet · · not reached yet · – not applicable. Hover a cell for details.</p>
+    <div class="card scroll"><table><tr><th>Section</th><th>List page</th>${OPS.map((o) => `<th>${o}</th>`).join("")}</tr>
+    ${rows.map((r) => `<tr><td>${esc(r.name)}</td><td><code>${esc(r.template)}</code>${r.recordTemplate ? `<br><span class="muted">record ${esc(r.recordTemplate)}</span>` : ""}</td>${OPS.map((op) => `<td title="${tip(r.cells[op])}">${mark(r.cells[op])}</td>`).join("")}</tr>`).join("")}</table></div>`;
+}
+
+function fieldNames() {
+  if (!D.review) return needDb();
+  const FIELD = new Set(["textbox", "searchbox", "combobox", "listbox", "spinbutton", "checkbox", "radio", "switch", "slider"]);
+  const fields = D.elements.filter((e) => FIELD.has(e.role) && e.state.visible);
+  const unnamed = fields.filter((e) => !guidedName(e));
+  const labels = D.review.labels;
+  return `<div class="stats"><div class="stat"><b>${fields.length}</b>visible fields</div><div class="stat"><b class="ok">${labels.length}</b>named by review</div><div class="stat"><b class="${unnamed.length ? "warn" : "ok"}">${unnamed.length}</b>still unnamed</div></div>
+    ${unnamed.length ? `<h2>Still unnamed</h2><div class="card scroll"><table><tr><th>Page</th><th>Field</th><th>Area</th><th>Candidates</th></tr>${unnamed.map((e) => `<tr><td>${pageName(e.pageId)}</td><td>${esc(e.role)} <code class="muted">${esc(e.id)}</code></td><td>${esc(e.context.dialog ?? e.context.form ?? e.context.heading ?? "")}</td><td>${esc((e.labelHints ?? []).map((h) => `${h.how}: ${h.text}`).join(" · "))}</td></tr>`).join("")}</table></div>` : ""}
+    <h2>Named by review</h2><div class="card scroll"><table><tr><th>Page</th><th>Name</th><th>Why</th><th>Element</th></tr>${labels.map((l) => `<tr><td><code>${esc(l.pageTemplate)}</code></td><td><b>${esc(l.label)}</b></td><td class="muted">${esc(l.note)}</td><td><code class="muted">${esc(l.elementId)}</code></td></tr>`).join("")}</table></div>`;
+}
 
 function overview() {
   const s = D.selectors, i = D.interactions;

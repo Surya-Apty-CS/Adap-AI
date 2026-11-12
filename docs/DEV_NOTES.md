@@ -942,3 +942,16 @@ It also showed a flaw to avoid. That player hides the balloon but keeps drawing 
 **Still open:** the event form's Branch picker didn't offer the branch the scenario names when opened (a multi-select?); the reviewer couldn't look because the run's `--assist-read-only` pattern covered every page under the invoicing path, including Log Event. Next run: limit the pattern to payments, invoices, batches, deposits and receivables. Where companies are created is still unknown.
 
 **Stories:** drafts for opening an invoice batch, a payment or credit memo, and a deposit.
+
+
+---
+
+## 2026-11-12 — Viewer shows stories, coverage and field names; readiness check
+
+**What:** `pnpm viewer --tenant <id> --app <appId>` now serves, from the database: the app's stories (status, steps with their on-screen targets, how each target is found, open questions), the coverage matrix, and the reviewed field names with their evidence plus the fields still unnamed. Elements show the name guidance uses (a "named by review" chip). The viewer listens on 127.0.0.1 only, and `--app` picks the app (it used to take whichever output folder came first).
+
+**Readiness check (the served pack, answerQuestion on real questions):** 11 of 12 matched the right guide (purchase receipt, contact, edit property, delete company, payment, filter list, schedule work ticket, opportunity, task, event). Two limits:
+- A question about something with no guide ("create a new company") is matched to the closest guide sharing its words instead of "no guide". The activity story's title mentioned companies; it was retitled (back to draft). The general fix is the optional AI intent step when the matcher is unsure.
+- "Where do I change <field>" for a field that lives on a record page (Acreage) finds nothing.
+
+**Alternatives considered:** a static HTML export of the stories (rejected: drifts from the database); a separate stories viewer (rejected: one viewer, with the run and what it became, side by side).
