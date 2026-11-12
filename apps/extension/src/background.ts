@@ -157,25 +157,85 @@ function pointMessage(n: Navigate): Extract<ToContent, { type: "docs:point" }> {
   };
 }
 
+type PointMsg = Extract<ToContent, { type: "docs:point" }>;
+/** A highlight waiting for its page to load: delivered only once the tab is at `expect` (origin + path), so a redirect hop doesn't use it up. */
+interface PendingPoint { msg: PointMsg; expect: string; expires: number }
+/**
+ * After a record page needed a record ("open one from this list"): the question to ask again once the
+ * user opens a record, so the field is highlighted without asking twice.
+ */
+interface FollowUp { question: string; label: string; listPath: string; expires: number }
+const followKey = (tabId: number) => `follow:${tabId}`;
+const POINT_TTL = 90_000, FOLLOW_TTL = 10 * 60_000;
+const pathKey = (u?: string) => { try { const x = new URL(u ?? ""); return x.origin + (x.pathname.replace(/\/+$/, "") || "/"); } catch { return ""; } };
+
+/** One message to one frame; the top frame is retried while its content script starts up. */
+async function toFrame<T>(tabId: number, msg: ToContent, frameId: number): Promise<T | undefined> {
+  for (let i = 0; i < (frameId === 0 ? 8 : 1); i++) {
+    try { return (await chrome.tabs.sendMessage(tabId, msg, { frameId })) as T; } catch { if (frameId === 0) await new Promise((r) => setTimeout(r, 300)); }
+  }
+  return undefined;
+}
+
+/**
+ * Highlight in whichever frame has the field. Every frame looks (quietly); only when none finds it
+ * does the top frame show the "couldn't find it" note, so an iframe's highlight is never contradicted.
+ */
+async function deliverPoint(tabId: number, msg: PointMsg): Promise<void> {
+  if (!msg.label) { await toFrame(tabId, msg, 0); return; } // nothing to find: the note is for the top frame
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null)) ?? [{ frameId: 0 }];
+  const found = await Promise.all(frames.map((f) => toFrame<{ found?: boolean }>(tabId, { ...msg, phase: "find" }, f.frameId)));
+  if (!found.some((r) => r?.found)) await toFrame(tabId, { ...msg, phase: "missing" }, 0);
+}
+
 /** Open the field's page in the same tab (or stay, if already there) and highlight it once loaded. */
-async function goToField(tabId: number, n: Navigate): Promise<void> {
+async function goToField(tabId: number, n: Navigate, question?: string): Promise<void> {
   const target = n.url ?? n.fallbackUrl;
   const tab = await chrome.tabs.get(tabId);
-  const same = (a?: string, b?: string) => !!a && !!b && a.split("#")[0] === b.split("#")[0];
-  if (!target || same(tab.url, target)) { await toTab(tabId, pointMessage(n)); return; }
-  await chrome.storage.session.set({ [pointKey(tabId)]: pointMessage(n) });
+  await chrome.storage.session.remove([pointKey(tabId), followKey(tabId)]); // a new request replaces any earlier one
+  // Record page without a record: remember the question; when the user opens a record, ask again and go.
+  if (!n.url && question && target) {
+    await chrome.storage.session.set({ [followKey(tabId)]: { question, label: n.label, listPath: pathKey(target), expires: Date.now() + FOLLOW_TTL } satisfies FollowUp });
+  }
+  // Already there: same URL, or same path when the target needs no query (don't reload away the user's filters).
+  const there = !!target && (tab.url?.split("#")[0] === target.split("#")[0] || (pathKey(tab.url) === pathKey(target) && !new URL(target).search));
+  if (!target || there) {
+    await deliverPoint(tabId, pointMessage(n));
+    return;
+  }
+  await chrome.storage.session.set({ [pointKey(tabId)]: { msg: pointMessage(n), expect: pathKey(target), expires: Date.now() + POINT_TTL } satisfies PendingPoint });
   await chrome.tabs.update(tabId, { url: target });
 }
-chrome.webNavigation.onCompleted.addListener((d) => {
+
+/** Every top-frame navigation (full load or SPA route): deliver a waiting highlight, or follow up a record pick. */
+async function onPointNavigation(tabId: number): Promise<void> {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.url) return;
+  const pk = pointKey(tabId), fk = followKey(tabId);
+  const got = await chrome.storage.session.get([pk, fk]);
+  const pending = got[pk] as PendingPoint | undefined;
+  if (pending) {
+    if (Date.now() > pending.expires) await chrome.storage.session.remove(pk);
+    else if (pathKey(tab.url) === pending.expect) { await chrome.storage.session.remove(pk); await deliverPoint(tabId, pending.msg); }
+    return; // still on the way (redirect, login): wait for the next navigation
+  }
+  const follow = got[fk] as FollowUp | undefined;
+  if (!follow) return;
+  if (Date.now() > follow.expires) { await chrome.storage.session.remove(fk); return; }
+  if (pathKey(tab.url) === follow.listPath) return; // still on the list
+  const a = await api<Answer>("/api/ask", { question: follow.question, pageUrl: tab.url }).catch(() => null);
+  const n = a?.navigate;
+  if (n?.url && n.label === follow.label) { await chrome.storage.session.remove(fk); await goToField(tabId, n); }
+}
+const pointTimers = new Map<number, ReturnType<typeof setTimeout>>();
+function onTopNavigation(d: { tabId: number; frameId: number }): void {
   if (d.frameId !== 0) return;
-  void (async () => {
-    const k = pointKey(d.tabId);
-    const pending = (await chrome.storage.session.get(k))[k] as Extract<ToContent, { type: "docs:point" }> | undefined;
-    if (!pending) return;
-    await chrome.storage.session.remove(k);
-    await toTab(d.tabId, pending);
-  })();
-});
+  clearTimeout(pointTimers.get(d.tabId)); // SPA routes fire several events: act once things settle
+  pointTimers.set(d.tabId, setTimeout(() => void onPointNavigation(d.tabId).catch(() => {}), 400));
+}
+chrome.webNavigation.onCompleted.addListener(onTopNavigation);
+chrome.webNavigation.onHistoryStateUpdated.addListener(onTopNavigation);
+chrome.tabs.onRemoved.addListener((tabId) => void chrome.storage.session.remove([pointKey(tabId), followKey(tabId)]));
 
 // ------------------------------------------------------------------ messages
 chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -213,11 +273,17 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
           return sendResponse({ ok: true, found: !!(found as { found?: boolean } | undefined)?.found });
         }
         case "nav:go":
-          await goToField(msg.tabId, msg.navigate);
+          await goToField(msg.tabId, msg.navigate, msg.question);
           return sendResponse({ ok: true });
         case "guide:replan":
           await replan(msg.tabId);
           return sendResponse({ ok: true });
+        case "guide:relabel": {
+          const s = tabId ? await getSession(tabId) : null;
+          const st = s?.workflow.steps.find((x) => x.id === msg.stepId);
+          if (s && st && st.instruction !== msg.instruction) { st.instruction = msg.instruction; await saveSession(s); }
+          return sendResponse({ ok: true });
+        }
         case "guide:not-found": {
           const s = tabId ? await getSession(tabId) : null;
           if (s && current(s)?.id === msg.stepId) {
@@ -243,6 +309,6 @@ void chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catc
   startToPage: (tabId: number, template: string, label: string) => start(tabId, `page:${template}`, label),
   session: getSession,
   ask: async (tabId: number, question: string) => api<Answer>("/api/ask", { question, pageUrl: (await chrome.tabs.get(tabId)).url }),
-  goToField,
+  goToField: (tabId: number, n: Navigate, question?: string) => goToField(tabId, n, question),
   showMe: async (tabId: number, anchorLabel: string) => !!((await chrome.tabs.sendMessage(tabId, { type: "docs:show", anchorLabel }).catch(() => undefined)) as { found?: boolean } | undefined)?.found,
 };

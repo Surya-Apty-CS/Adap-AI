@@ -70,3 +70,16 @@ describe("resuming after a sandbox logout", () => {
     expect(fieldLabel({ accessibleName: "First Name", stableAttributes: {}, context: { ancestors, shadowHosts: [], inClosedShadowRoot: false } })).toBe("First Name");
   });
 });
+
+describe("reviewed labels", () => {
+  it("name an unlabeled field, and win over a name that is the field's current value", async () => {
+    const { applyLabels } = await import("../src/labels.js");
+    const base = { stableAttributes: {}, context: { ancestors: [] } } as never;
+    const blank = { ...(base as object), id: "el_a1", accessibleName: "" } as never as Parameters<typeof applyLabels>[0] extends Iterable<infer T> ? T : never;
+    const valued = { ...(base as object), id: "el_a2", accessibleName: "Net 30" } as typeof blank;
+    expect(fieldLabel(blank)).toBe("");
+    expect(applyLabels([blank, valued], new Map([["el_a1", "Start Date"], ["el_a2", "Payment Terms"]]))).toBe(2);
+    expect(fieldLabel(blank)).toBe("Start Date");
+    expect(fieldLabel(valued)).toBe("Payment Terms");
+  });
+});

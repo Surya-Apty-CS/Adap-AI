@@ -21,7 +21,7 @@ type Log = (s: string) => void;
 
 interface Snapshot { pageId: string; url: string; urlTemplate: string; title: string; ids: string[]; visible: Set<string>; scans: FrameScan[] }
 
-async function snapshot(state: RunState, page: PwPage, obsIdForNewElements: string): Promise<Snapshot> {
+export async function snapshot(state: RunState, page: PwPage, obsIdForNewElements: string): Promise<Snapshot> {
   await settle(page, state.config.busySelectors);
   // Single-page apps often redirect to their login page from script after load: never scan or click a login page.
   if (state.isLoginUrl(page.url())) { state.sessionExpired = true; throw new SessionExpiredError(page.url()); }
@@ -51,7 +51,7 @@ export function policy(env: string, risk: Risk, source: UserInteraction["source"
   return { run: true, decision: "executed", reason: `Risk '${risk}': approved scenario in ${env} environment.` };
 }
 
-function findByQuery(state: RunState, pageId: string, ids: string[], q: { role: string; name: string; match?: "exact" | "prefix"; nth?: number }): UIElement | undefined {
+export function findByQuery(state: RunState, pageId: string, ids: string[], q: { role: string; name: string; match?: "exact" | "prefix"; nth?: number }): UIElement | undefined {
   const want = q.name.trim().toLowerCase();
   const hit = (n: string) => (q.match === "prefix" ? n.toLowerCase().startsWith(want) : n.toLowerCase() === want);
   const onPage = ids.map((id) => state.elements.get(id)!).filter((e) => e.pageId === pageId && e.role === q.role);
@@ -91,7 +91,7 @@ async function verify(page: PwPage, exp: Expectation | undefined, after: Snapsho
 }
 
 /** Perform one interaction on the current page and record everything about it. */
-async function act(
+export async function act(
   state: RunState, page: PwPage, log: Log,
   spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix"; nth?: number }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string };
     /** Probe only: open a dropdown to read its options (nothing typed or selected), then press Escape. */
@@ -586,7 +586,7 @@ function recordRefusal(state: RunState, pg: { id: string; urlTemplate: string; t
  * (the name must start with the testDataPrefix, so nobody else's record is opened by a scenario on purpose).
  * Clicks the same spots as openRecords (link, clickable text, cells) until the page changes.
  */
-async function openOwnedRecord(state: RunState, page: PwPage, log: Log, sc: Scenario, index: number, name: string): Promise<boolean> {
+export async function openOwnedRecord(state: RunState, page: PwPage, log: Log, sc: Scenario, index: number, name: string): Promise<boolean> {
   const id = `int_${sc.id}-${index}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
   const interaction: UserInteraction = { id, scenarioId: sc.id, source: "approved-scenario", pageId: "", targetElementId: null,
     targetQuery: { role: "row", name, match: "prefix" }, action: "click", risk: "safe", decision: "executed", decisionReason: "" };

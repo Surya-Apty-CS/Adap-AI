@@ -143,26 +143,35 @@ export async function startDocGuides(): Promise<void> {
 
 /**
  * After direct navigation: highlight the field with a "where you are / how you got here" balloon.
- * Waits for the field to render (SPA pages). Without a label (record not chosen yet) it shows the note.
+ * Waits up to 15 s for the field to render (SPA pages, slow record pages).
+ *  - phase "find" (sent to every frame): highlight if found and return true; otherwise stay silent.
+ *  - phase "missing" (top frame, after no frame found it): show the note without the highlight.
+ *  - no phase / no label: show the balloon here (a page or "pick a record" note).
+ * Returns whether this frame shows the field.
  */
-export async function pointAt(msg: Extract<ToContent, { type: "docs:point" }>): Promise<void> {
+export async function pointAt(msg: Extract<ToContent, { type: "docs:point" }>): Promise<boolean> {
   let el: Element | null = null;
-  for (let i = 0; i < 27 && msg.label; i++) {
-    el = new LabelIndex(document).find({ label: msg.label, match: "exact", element: msg.element });
-    if (el) break;
-    await new Promise((r) => setTimeout(r, 300));
+  if (msg.label && msg.phase !== "missing") {
+    for (let i = 0; i < 50; i++) {
+      // Exact only: a prefix match could highlight a different field ("Close Date" vs "Close Date Override").
+      el = new LabelIndex(document).find({ label: msg.label, match: "exact", element: msg.element });
+      if (el) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
   }
-  if (!el && window.top !== window) return; // another frame may have it; field-less balloons only in the top frame
+  if (!el && msg.phase === "find") return false; // another frame may have it: the background decides who shows the note
+  if (!el && msg.label && msg.phase !== "missing" && window.top !== window) return false;
   if (!content) content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as AppContent | null;
   const tip = msg.tipId ? content?.tips.find((t) => t.id === msg.tipId) : undefined;
   balloon("point").showInfo(el, {
     title: msg.title,
-    lines: el || !msg.label ? msg.lines : [...msg.lines, `I couldn't find **${msg.label}** on this page right now (it may be in a collapsed section or a tab).`],
+    lines: el || !msg.label ? msg.lines : [...msg.lines.filter((l) => !l.startsWith("Here is ")), `I couldn't find **${msg.label}** on this page right now. It may be in a collapsed section or another tab, or you may not have access to it.`],
     buttons: [
       ...(tip && el ? [{ label: "Show guidance", primary: true, onClick: () => { hide("point"); showTip(tip, el); } }] : []),
       { label: "Close", ...(tip && el ? {} : { primary: true }), onClick: () => hide("point") },
     ],
   });
+  return !!el;
 }
 
 /** "Show me" from the side panel. Returns true when this frame found the field. */

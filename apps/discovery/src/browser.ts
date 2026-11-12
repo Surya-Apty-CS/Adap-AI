@@ -112,6 +112,8 @@ export interface ActTarget {
   typeSlowly(v: string, delay: number): Promise<void>;
   /** Click in the page without scrolling or actionability checks (floating menus that close on scroll). */
   domClick(): Promise<void>;
+  /** The resolved node, for inspection (box, structure). */
+  node: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>; scrollIntoViewIfNeeded(): Promise<void>; evaluate(fn: string): Promise<unknown> };
 }
 
 /**
@@ -141,6 +143,7 @@ export async function targetFor(page: Page, el: UIElement, selectors: SelectorCa
         target: {
           click: (o) => handle.click(o),
           domClick: () => handle.evaluate((n) => (n as HTMLElement).click()),
+          node: { boundingBox: () => handle.boundingBox(), scrollIntoViewIfNeeded: () => handle.scrollIntoViewIfNeeded(), evaluate: (fn: string) => handle.evaluate(fn) },
           fill: (v, o) => handle.fill(v, o),
           selectOption: (v, o) => handle.selectOption(v, o),
           check: (o) => handle.check(o),
@@ -163,7 +166,8 @@ export async function targetFor(page: Page, el: UIElement, selectors: SelectorCa
   }
   const { role, name } = JSON.parse(rn.value) as { role: string; name: string };
   const loc = frame.getByRole(role as Parameters<Frame["getByRole"]>[0], { name, exact: true }).filter({ visible: true });
-  return { selector: rn, target: { click: (o) => loc.click(o), domClick: () => loc.evaluate((n) => (n as HTMLElement).click()), fill: (v, o) => loc.fill(v, o), selectOption: (v, o) => loc.selectOption(v, o), check: (o) => loc.check(o), typeSlowly: (v, delay) => loc.pressSequentially(v, { delay }) } };
+  return { selector: rn, target: { click: (o) => loc.click(o), domClick: () => loc.evaluate((n) => (n as HTMLElement).click()),
+    node: { boundingBox: () => loc.boundingBox(), scrollIntoViewIfNeeded: () => loc.scrollIntoViewIfNeeded(), evaluate: (fn: string) => loc.evaluate(fn) }, fill: (v, o) => loc.fill(v, o), selectOption: (v, o) => loc.selectOption(v, o), check: (o) => loc.check(o), typeSlowly: (v, delay) => loc.pressSequentially(v, { delay }) } };
 }
 
 function findFrame(page: Page, path: FrameHop[]): Frame | null {

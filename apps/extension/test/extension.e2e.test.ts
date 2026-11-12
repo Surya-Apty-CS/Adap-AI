@@ -63,7 +63,7 @@ async function openTab(path: string): Promise<{ page: Page; tabId: number }> {
   return { page, tabId };
 }
 /** The background's test hook (see background.ts). */
-type Hook = { start(id: number, p: string): Promise<unknown>; session(id: number): Promise<{ status: string; completed: string[] } | null>; ask(id: number, q: string): Promise<Answer>; showMe(id: number, label: string): Promise<boolean>; startToPage(id: number, t: string, l: string): Promise<unknown>; goToField(id: number, n: unknown): Promise<void> };
+type Hook = { start(id: number, p: string): Promise<unknown>; session(id: number): Promise<{ status: string; completed: string[] } | null>; ask(id: number, q: string): Promise<Answer>; showMe(id: number, label: string): Promise<boolean>; startToPage(id: number, t: string, l: string): Promise<unknown>; goToField(id: number, n: unknown, question?: string): Promise<void> };
 const hook = () => (globalThis as unknown as { __adapTest: Hook }).__adapTest;
 const session = (tabId: number) => sw.evaluate((id: number) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.session(id), tabId);
 const start = (tabId: number, processId: string) =>
@@ -114,7 +114,7 @@ describe("extension on the demo CRM", () => {
     await page.getByLabel("Opportunity Name").fill("Guided deal");
     await page.keyboard.press("Tab");
     // Account was pre-selected by the link (?account=1): skipped without asking.
-    await expectBalloon(page, "Enter Close Date");
+    await expectBalloon(page, "Pick a date for Close Date"); // date inputs get a date verb
     expect((await session(tabId))!.completed).toContain("create-opportunity-2");
     await page.getByLabel("Close Date").fill("2026-12-31");
     await page.keyboard.press("Tab");
@@ -210,7 +210,8 @@ describe("document-sourced guidance (demo content on demo fixture fields, no AI)
 describe("direct navigation to a named field (no step-by-step guide)", () => {
   const go = async (tabId: number, q: string) => {
     const a = await sw.evaluate(([id, qq]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, qq), [tabId, q] as [number, string]);
-    await sw.evaluate(([id, n]: [number, unknown]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToField(id, n), [tabId, a.navigate] as [number, unknown]);
+    // Like the side panel: the question goes along, to be asked again after a record is picked.
+    await sw.evaluate(([id, n, qq]: [number, unknown, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToField(id, n, qq), [tabId, a.navigate, q] as [number, unknown, string]);
     return a;
   };
   const pointText = (page: Page) => page.locator('[id="adap-doc-point"] [data-adap-card]').innerText().catch(() => "");
@@ -234,6 +235,50 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
     await page.locator('[id="adap-doc-point"]').getByRole("button", { name: "Show guidance" }).click();
     await expect.poll(() => page.locator('[id="adap-doc-tip-handover-notes-renewal"] [data-adap-card]').innerText().catch(() => "")).toContain("1. Current scope");
+    await page.close();
+  });
+
+  it("record page without a record: opens the list, then highlights the field once the user opens a record", async () => {
+    const { page, tabId } = await openTab("/settings");
+    await go(tabId, "handover notes");
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Pick a record");
+    await page.locator('a[href="/opportunities/101"]').first().click(); // the user picks a record
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await page.close();
+  });
+
+  it("field inside an iframe: highlighted there, and the top page doesn't claim it's missing", async () => {
+    const { page, tabId } = await openTab("/opportunities");
+    await go(tabId, "where is search help");
+    const frame = page.frameLocator('iframe[name="help"]');
+    await expect.poll(() => frame.locator('[id="adap-doc-point"] [data-adap-card]').innerText().catch(() => ""), { timeout: 15_000 }).toContain("Here is Search help");
+    await page.waitForTimeout(9_000); // past the old 8 s search, after which the top frame used to claim it was missing
+    expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0);
+    await page.close();
+  });
+
+  it("a redirect on the way doesn't use up the highlight; it shows when the page is finally reached", async () => {
+    const { page, tabId } = await openTab("/settings");
+    let redirected = false;
+    await page.route(`${demo.baseUrl}/accounts/new`, (r) => { if (redirected) return r.continue(); redirected = true; return r.fulfill({ status: 302, headers: { location: "/contacts" } }); });
+    await go(tabId, "Where do I set the contact type?");
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/contacts`);
+    await page.waitForTimeout(1500);
+    expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0); // not shown on the wrong page
+    await page.goto(`${demo.baseUrl}/accounts/new`); // e.g. after signing in, the user arrives
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Contact Type");
+    await page.close();
+  });
+
+  it("field not on the page: one note from the top frame, without a false 'Here is'", async () => {
+    const { page, tabId } = await openTab("/contacts");
+    await sw.evaluate(([id, url]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToField(id, {
+      label: "Nonexistent Field", targetTemplate: "/contacts", targetTitle: "Contacts", url, path: [], alsoOn: [],
+    }), [tabId, `${demo.baseUrl}/contacts`] as [number, string]);
+    await expect.poll(() => pointText(page), { timeout: 25_000 }).toContain("I couldn't find Nonexistent Field");
+    expect(await pointText(page)).not.toContain("Here is");
     await page.close();
   });
 });

@@ -44,9 +44,9 @@ function renderAnswer(a: Answer): void {
   if (a.navigate) {
     // The question named one field: open its page and highlight it right away (no step-by-step guide).
     const nav = a.navigate;
-    void bg({ type: "nav:go", tabId, navigate: nav });
+    void bg({ type: "nav:go", tabId, navigate: nav, question: a.question });
     d.querySelector(".chips")?.insertAdjacentHTML("afterbegin", `<button data-nav-again>${nav.url ? `Show ${esc(nav.label)} again` : "Open the list again"}</button>`);
-    d.querySelector<HTMLButtonElement>("[data-nav-again]")?.addEventListener("click", () => void bg({ type: "nav:go", tabId, navigate: nav }));
+    d.querySelector<HTMLButtonElement>("[data-nav-again]")?.addEventListener("click", () => void bg({ type: "nav:go", tabId, navigate: nav, question: a.question }));
   }
   d.querySelectorAll<HTMLButtonElement>("[data-checklist]").forEach((b) => b.addEventListener("click", () => void openChecklist(b.dataset.checklist!)));
   d.querySelectorAll<HTMLButtonElement>("[data-tip]").forEach((b) => b.addEventListener("click", () => void showMe({ type: "docs:tip", tabId, tipId: b.dataset.tip! }, b.textContent ?? "")));

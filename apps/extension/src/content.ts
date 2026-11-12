@@ -3,11 +3,12 @@
  *   1. Am I the frame this step lives in?  2. Find the element with the stored selectors.
  *   3. Already filled? → auto-skip.        4. Show the balloon.  5. Detect completion → tell background.
  */
-import { LabelIndex, resolveOne, walkDeep } from "@adap/dom-engine";
+import { LabelIndex, liveFieldLabel, resolveOne, walkDeep } from "@adap/dom-engine";
 import type { WorkflowStep } from "@adap/shared";
 import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { ToBackground, ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
+import { relabelInstruction } from "./relabel.js";
 import { handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
 
 let balloon: Balloon | null = null;
@@ -151,17 +152,35 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
     skip: () => { finished = true; send({ type: "guide:skip", stepId: step.id }); },
     stop: () => { send({ type: "guide:stop" }); clear(); },
   });
+  // Name the field as the user sees it, when the stored text could only say "this field".
+  const instruction = el && !isRecord ? relabelInstruction(step.instruction, liveFieldLabel(el)) : step.instruction;
+  if (instruction !== step.instruction) send({ type: "guide:relabel", stepId: step.id, instruction });
   balloon.show(el, {
-    stepId: step.id, title: msg.title, index: msg.index, total: msg.total, instruction: step.instruction,
+    stepId: step.id, title: msg.title, index: msg.index, total: msg.total, instruction,
     ...(step.detail ? { detail: step.detail } : {}), required: step.required, anchored: !!el,
   });
-  cleanup = watch(step, el, done);
+  let unwatch = watch(step, el, done);
+  // Frameworks re-render fields (Salesforce LWC, Angular): follow the replacement element so the
+  // ring stays on it and completion is still detected.
+  const follow = el && !isRecord ? setInterval(() => {
+    if (finished || el!.isConnected) return;
+    const again = findElement(step);
+    if (!again || again === el) return;
+    el = again;
+    balloon?.retarget(again);
+    unwatch();
+    unwatch = watch(step, again, done);
+  }, 500) : undefined;
+  cleanup = () => { clearInterval(follow); unwatch(); };
 }
 
 chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => {
   if (msg.type === "guide:show") void onShow(msg);
   else if (msg.type === "guide:hide") { showToken++; clear(); }
-  else if (msg.type === "docs:point") void pointAt(msg);
+  else if (msg.type === "docs:point") {
+    void pointAt(msg).then((found) => sendResponse({ found }), () => sendResponse({ found: false }));
+    return true; // answer asynchronously (the background waits to know whether any frame found the field)
+  }
   else if (msg.type === "docs:show" || msg.type === "docs:tip") {
     // Only the frame that finds the field answers; the others stay silent.
     if (handleDocMessage(msg)) sendResponse({ found: true });

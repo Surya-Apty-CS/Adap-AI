@@ -2,13 +2,27 @@
  * The guidance balloon: a highlight ring around the target plus a card with the instruction.
  * Rendered inside its own shadow root so the host app's CSS can't break it (and ours can't break the app).
  * The root is "open" so automated tests can read it; the app's own scripts never look for it.
+ *
+ * Never in the way of the app:
+ *  - The page dim (step balloons only) lifts as soon as the user engages with the target (pointer
+ *    down / focus inside it) or any popup is open, so dropdowns, calendars and lookups are never greyed out.
+ *  - The card is placed beside the target AND any open popup (listbox, menu, calendar), never over them.
+ *  - Inside a modal <dialog> (top layer) the balloon moves into the dialog; otherwise it would render
+ *    under the dialog and its buttons would be inert.
  */
-const CSS = `
+import { composedParent } from "@adap/dom-engine";
+
+const STYLE = `
 :host { all: initial; }
-.ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25), 0 0 0 9999px rgba(15,23,42,.18); transition: all .15s ease; z-index: 2147483646; }
-.card { position: fixed; z-index: 2147483647; width: 300px; box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
+.ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); transition: top .12s ease, left .12s ease, width .12s ease, height .12s ease, box-shadow .2s ease; z-index: 2147483646; }
+.ring.dim { box-shadow: 0 0 0 4px rgba(47,111,237,.25), 0 0 0 9999px rgba(15,23,42,.18); }
+.card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
+.card.warn { border-color: #d97706; }
+.jump { position: fixed; z-index: 2147483647; left: 50%; transform: translateX(-50%); font: 600 13px system-ui, sans-serif; padding: 7px 14px; border-radius: 999px; border: none; background: #2f6fed; color: #fff; box-shadow: 0 6px 18px rgba(15,23,42,.3); cursor: pointer; }
+.jump[hidden] { display: none; }
 .meta { font-size: 12px; color: #5d6678; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 8px; }
 .instr { font-size: 15px; font-weight: 500; margin: 2px 0 6px; }
+.opt { font-weight: 400; color: #5d6678; }
 .detail { font-size: 13px; color: #48505f; margin-bottom: 8px; }
 .row { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 button { font: 13px system-ui, sans-serif; border-radius: 6px; padding: 5px 10px; cursor: pointer; border: 1px solid #c8cfda; background: #fff; color: #1d2433; }
@@ -16,8 +30,10 @@ button.primary { background: #2f6fed; border-color: #2f6fed; color: #fff; }
 button.link { border: none; background: none; color: #5d6678; padding: 5px 4px; }
 @media (prefers-color-scheme: dark) {
   .card { background: #1d222b; color: #e6e9ef; border-color: #333a46; }
-  .meta, .detail { color: #a6aebb; }
+  .card.warn { border-color: #d97706; }
+  .meta, .detail, .opt { color: #a6aebb; }
   button { background: #262c37; color: #e6e9ef; border-color: #3a4250; }
+  button.link { background: none; color: #a6aebb; }
 }`;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -36,6 +52,86 @@ export interface InfoContent {
   buttons: { label: string; primary?: boolean; onClick(): void }[];
 }
 
+interface Box { top: number; left: number; bottom: number; right: number }
+
+/** Popups apps open next to a field: ARIA roles plus the panels of common component libraries. */
+const POPUP = [
+  "[role=listbox]", "[role=menu]", "[role=tree]", "[role=dialog]:not([aria-modal=true])", "[role=grid][aria-label*=alendar i]",
+  ".p-datepicker", ".p-dropdown-panel", ".p-autocomplete-panel", ".p-multiselect-panel", ".p-overlay", ".p-overlaypanel", ".p-connected-overlay",
+  ".cdk-overlay-pane", ".mat-datepicker-content", ".slds-dropdown", ".slds-datepicker", ".slds-listbox_vertical",
+  ".dropdown-menu.show", ".select2-dropdown", ".choices__list--dropdown", ".MuiPopover-paper", ".MuiAutocomplete-popper", ".ui-datepicker", ".ui-autocomplete",
+  ".flatpickr-calendar.open", ".react-datepicker-popper", ".ant-select-dropdown", ".ant-picker-dropdown",
+].join(",");
+const GAP = 12;
+
+function deepActive(): Element | null {
+  let a: Element | null = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+}
+/** Composed (shadow-crossing) containment. */
+function within(node: Element | null, container: Element): boolean {
+  for (let n = node; n; n = composedParent(n)) if (n === container) return true;
+  return false;
+}
+const shown = (el: Element) => {
+  const h = el as HTMLElement;
+  if (typeof h.checkVisibility === "function" && !h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 4 && r.height > 4;
+};
+const box = (r: DOMRect | Box): Box => ({ top: r.top, left: r.left, bottom: r.bottom, right: r.right });
+const union = (a: Box, b: Box): Box => ({ top: Math.min(a.top, b.top), left: Math.min(a.left, b.left), bottom: Math.max(a.bottom, b.bottom), right: Math.max(a.right, b.right) });
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** The target's rect clipped by every scrolling/clipping ancestor and the viewport; null when nothing of it shows. */
+const clipCache = new WeakMap<Element, { at: number; list: Element[] }>();
+/** Ancestors that clip the element (overflow other than visible), up to a fixed-position one. Cached ~0.5 s: called every frame. */
+function clippers(el: Element): Element[] {
+  const now = performance.now();
+  const c = clipCache.get(el);
+  if (c && now - c.at < 500) return c.list;
+  const list: Element[] = [];
+  for (let n = composedParent(el); n && n !== document.documentElement; n = composedParent(n)) {
+    let st: CSSStyleDeclaration;
+    try { st = getComputedStyle(n); } catch { continue; }
+    if (st.overflowX !== "visible" || st.overflowY !== "visible") list.push(n);
+    if (st.position === "fixed") break; // fixed containers aren't clipped by the scrolled page above them
+  }
+  clipCache.set(el, { at: now, list });
+  return list;
+}
+
+function visibleBox(el: Element, r: DOMRect = el.getBoundingClientRect()): Box | null {
+  let b: Box = box(r);
+  for (const n of clippers(el)) {
+    const c = n.getBoundingClientRect();
+    b = { top: Math.max(b.top, c.top), left: Math.max(b.left, c.left), bottom: Math.min(b.bottom, c.bottom), right: Math.min(b.right, c.right) };
+  }
+  b = { top: Math.max(b.top, 0), left: Math.max(b.left, 0), bottom: Math.min(b.bottom, window.innerHeight), right: Math.min(b.right, window.innerWidth) };
+  return b.bottom - b.top >= 2 && b.right - b.left >= 2 ? b : null;
+}
+
+/** Comfortably visible: most of it shows (for targets taller/wider than the viewport, a viewport's worth). */
+function inView(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  const b = visibleBox(el, r);
+  if (!b) return false;
+  const needH = Math.min(r.height, window.innerHeight * 0.5) * 0.9, needW = Math.min(r.width, window.innerWidth * 0.5) * 0.9;
+  return b.bottom - b.top >= needH && b.right - b.left >= needW;
+}
+
+/** A modal <dialog> or open popover (top layer) that contains the anchor: the balloon must live inside it. */
+function topLayerOf(anchor: Element | null): Element | null {
+  for (let n = anchor; n; n = composedParent(n)) {
+    try {
+      if (n.localName === "dialog" && (n as HTMLDialogElement).open && n.matches(":modal")) return n;
+      if (n.hasAttribute("popover") && n.matches(":popover-open")) return n;
+    } catch { /* selector unsupported */ }
+  }
+  return null;
+}
+
 export class Balloon {
   private host: HTMLElement;
   private root: ShadowRoot;
@@ -43,24 +139,58 @@ export class Balloon {
   private card: HTMLDivElement;
   private raf = 0;
   private anchor: Element | null = null;
+  /** Dim the page around the target (step balloons) until the user engages with it. */
+  private dim = false;
+  private engaged = false;
+  private popup: Box | null = null;
+  private lastPopupCheck = 0;
+  private lastAdopt = 0;
+  private jump: HTMLButtonElement;
+  private userScrolled = false;
+  private scrollTimer: ReturnType<typeof setTimeout> | undefined;
+  private offs: (() => void)[] = [];
 
   constructor(private handlers: { done(): void; skip(): void; stop(): void }, id = "adap-guide-root") {
     this.host = document.createElement("adap-guide");
     this.host.id = id;
     this.root = this.host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${CSS}</style><div class="ring" hidden></div><div class="card" data-adap-card></div>`;
+    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><button class="jump" data-adap-jump hidden></button>`;
     this.ring = this.root.querySelector(".ring")!;
     this.card = this.root.querySelector(".card")!;
+    this.jump = this.root.querySelector(".jump")!;
+    this.jump.addEventListener("click", (e) => { e.stopPropagation(); this.bringIntoView(true); });
     document.documentElement.append(this.host);
+    // Engagement: a press or focus inside the target lifts the dim for the rest of the step.
+    const engage = (e: Event) => { if (this.anchor && e.composedPath().includes(this.anchor)) this.engaged = true; };
+    document.addEventListener("pointerdown", engage, true);
+    document.addEventListener("focusin", engage, true);
+    // The user scrolling by hand: stop auto-scrolling for this target (never fight the user).
+    const manual = (e: Event) => {
+      if (e.type === "keydown") {
+        if (!/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown|Space| )$/.test((e as KeyboardEvent).key)) return;
+        const t = e.composedPath()[0] as Element | undefined;
+        // Keys typed into a field or list (spaces, arrows through options) aren't page scrolling.
+        if (t instanceof Element && (t.matches("input, textarea, select, [contenteditable], [contenteditable] *") || /^(combobox|listbox|option|menu|menuitem|grid|textbox|spinbutton|slider)$/.test(t.getAttribute("role") ?? ""))) return;
+      }
+      if (e.composedPath().includes(this.host)) return;
+      this.userScrolled = true;
+    };
+    for (const t of ["wheel", "touchmove", "keydown"]) document.addEventListener(t, manual, { capture: true, passive: true });
+    this.offs.push(() => {
+      document.removeEventListener("pointerdown", engage, true); document.removeEventListener("focusin", engage, true);
+      for (const t of ["wheel", "touchmove", "keydown"]) document.removeEventListener(t, manual, { capture: true });
+      clearTimeout(this.scrollTimer);
+    });
   }
 
   show(anchor: Element | null, c: BalloonContent): void {
-    this.anchor = anchor;
+    this.host.dataset.kind = "step";
     this.host.dataset.stepId = c.stepId;
     this.host.dataset.anchored = String(!!anchor);
+    this.card.classList.remove("warn");
     this.card.innerHTML = `
       <div class="meta"><span>${esc(c.title)}</span><span>Step ${c.index + 1} of ${c.total}</span></div>
-      <div class="instr" data-adap-instruction>${md(c.instruction)}${c.required ? "" : ' <span style="font-weight:400;color:#5d6678">(optional)</span>'}</div>
+      <div class="instr" data-adap-instruction>${md(c.instruction)}${c.required ? "" : ' <span class="opt">(optional)</span>'}</div>
       ${c.detail ? `<div class="detail">${md(c.detail)}</div>` : ""}
       ${c.anchored ? "" : `<div class="detail">I can't point at it on this page. Do it yourself, then press Done.</div>`}
       <div class="row">
@@ -73,17 +203,14 @@ export class Balloon {
       const act = (b as HTMLElement).dataset.act as "done" | "skip" | "stop";
       this.handlers[act]();
     }));
-    if (anchor) anchor.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
-    cancelAnimationFrame(this.raf);
-    const tick = () => { this.position(); this.raf = requestAnimationFrame(tick); };
-    tick();
+    this.start(anchor, true);
   }
 
-  /** A general balloon (field tip, rule message, "here it is"), not a workflow step. */
+  /** A general balloon (field tip, rule message, "here it is"), not a workflow step. Never dims the page. */
   showInfo(anchor: Element | null, c: InfoContent): void {
-    this.anchor = anchor;
     this.host.dataset.kind = "info";
-    this.card.style.borderColor = c.tone === "warn" ? "#d97706" : "";
+    this.host.dataset.anchored = String(!!anchor);
+    this.card.classList.toggle("warn", c.tone === "warn");
     this.card.innerHTML = `
       <div class="meta"><span>${esc(c.title)}</span></div>
       ${c.lines.map((l, i) => `<div class="${i === 0 ? "instr" : "detail"}" ${i === 0 ? "data-adap-instruction" : ""}>${md(l)}</div>`).join("")}
@@ -92,31 +219,161 @@ export class Balloon {
       e.stopPropagation();
       c.buttons[Number(b.dataset.i)]!.onClick();
     }));
-    if (anchor) anchor.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+    this.start(anchor, false);
+  }
+
+  /** Point at a new element (the app re-rendered the target) without rebuilding the card. */
+  retarget(anchor: Element): void {
+    if (anchor === this.anchor) return;
+    this.anchor = anchor;
+    this.host.dataset.anchored = "true";
+    this.adopt();
+    this.bringIntoView();
+  }
+
+  /**
+   * Scroll the target into view (every scrolling ancestor, centred) and make sure it got there:
+   * smooth first; if the app or late layout left it out of view, retry instantly (up to 3 times).
+   * Stops once the user scrolls by hand. `force` (the "scroll to it" button) always scrolls.
+   */
+  bringIntoView(force = false): void {
+    clearTimeout(this.scrollTimer);
+    const a = this.anchor;
+    if (!a?.isConnected) return;
+    if (force) this.userScrolled = false;
+    let attempt = 0;
+    const go = () => {
+      if (!a.isConnected || a !== this.anchor || this.userScrolled || inView(a)) return;
+      try { a.scrollIntoView({ block: "center", inline: "center", behavior: attempt === 0 ? "smooth" : "auto" }); } catch { /* detached */ }
+      if (++attempt <= 3) this.scrollTimer = setTimeout(go, attempt === 1 ? 700 : 300);
+    };
+    go();
+  }
+
+  private start(anchor: Element | null, dim: boolean): void {
+    const same = anchor === this.anchor;
+    this.anchor = anchor;
+    this.dim = dim;
+    if (!same) { this.engaged = false; this.popup = null; this.userScrolled = false; }
+    // Already working in the field (e.g. a tip shown on focus): don't dim it.
+    if (anchor && within(deepActive(), anchor)) this.engaged = true;
+    this.adopt();
+    // Below the fold, inside a scrolled panel, or off to the side: scroll it into view (no-op when already visible).
+    if (anchor && !same) this.bringIntoView();
     cancelAnimationFrame(this.raf);
-    const tick = () => { this.position(); this.raf = requestAnimationFrame(tick); };
+    const tick = () => { try { this.position(); } catch { /* never break the page */ } this.raf = requestAnimationFrame(tick); };
     tick();
   }
 
+  /** Live in the anchor's modal dialog / popover (top layer) when it has one, else under <html>. */
+  private adopt(): void {
+    const parent = topLayerOf(this.anchor) ?? document.documentElement;
+    if (this.host.parentElement !== parent) parent.append(this.host);
+  }
+
+  /** The popup the user has open (dropdown list, calendar, menu), as one box; null when none. Throttled. */
+  private openPopup(r: DOMRect): Box | null {
+    const now = performance.now();
+    if (now - this.lastPopupCheck < 200) return this.popup;
+    this.lastPopupCheck = now;
+    const a = this.anchor!;
+    const found: Box[] = [];
+    // 1. What the control says it controls.
+    const ids = [a, ...a.querySelectorAll("[aria-controls],[aria-owns]")].flatMap((x) => `${x.getAttribute("aria-controls") ?? ""} ${x.getAttribute("aria-owns") ?? ""}`.split(/\s+/)).filter(Boolean);
+    const root = a.getRootNode() as Document | ShadowRoot;
+    for (const id of ids) {
+      let p: Element | null = null;
+      try { p = root.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`) ?? document.getElementById(id); } catch { /* bad id */ }
+      if (p && !within(a, p) && shown(p)) found.push(box(p.getBoundingClientRect()));
+    }
+    // 2. Popups near the field (component libraries often render them at the end of <body>).
+    const expanded = a.getAttribute("aria-expanded") === "true" || !!a.querySelector('[aria-expanded="true"]');
+    if (!found.length && (expanded || this.engaged || within(deepActive(), a))) {
+      const near: Box = { top: r.top - 480, bottom: r.bottom + 480, left: r.left - 480, right: r.right + 480 };
+      const scopes = new Set<Document | ShadowRoot>([document, root]);
+      for (const s of scopes) for (const p of s.querySelectorAll(POPUP)) {
+        if (within(a, p)) continue; // the field itself, or a container of it (a form dialog), isn't its popup
+        if (!shown(p)) continue;
+        const b = box(p.getBoundingClientRect());
+        if (overlaps(b, near) && (b.bottom - b.top) * (b.right - b.left) < window.innerWidth * window.innerHeight * 0.8) found.push(b);
+      }
+    }
+    this.popup = found.length ? found.reduce(union) : null;
+    return this.popup;
+  }
+
   private position(): void {
-    const r = this.anchor?.isConnected ? this.anchor.getBoundingClientRect() : null;
+    const now = performance.now();
+    if (now - this.lastAdopt > 250) { this.lastAdopt = now; this.adopt(); } // a modal may have opened/closed since show()
     const vw = window.innerWidth, vh = window.innerHeight;
     const cw = this.card.offsetWidth || 300, ch = this.card.offsetHeight || 120;
+    const r = this.anchor?.isConnected ? this.anchor.getBoundingClientRect() : null;
     if (!r || (r.width === 0 && r.height === 0)) {
       this.ring.hidden = true;
-      Object.assign(this.card.style, { top: "16px", left: `${Math.max(8, vw - cw - 16)}px` });
+      this.jump.hidden = true;
+      this.ring.classList.remove("dim");
+      this.place(16, vw - cw - 16, vw, vh, cw, ch);
       return;
     }
+    // The part of the target the user can actually see (scroll containers clip it).
+    const seen = visibleBox(this.anchor!, r);
+    this.host.dataset.inView = String(!!seen);
+    if (!seen) {
+      // Out of view (the user scrolled away, or the page wouldn't scroll): no ring over unrelated content,
+      // the card waits at the edge it's beyond, with a button that brings it back.
+      this.ring.hidden = true;
+      this.ring.classList.remove("dim");
+      const down = r.top >= vh || (r.top > 0 && r.left >= vw);
+      this.jump.textContent = down ? "↓ Scroll to the highlighted item" : "↑ Scroll to the highlighted item";
+      this.jump.hidden = false;
+      this.jump.style.top = down ? "" : "12px";
+      this.jump.style.bottom = down ? "12px" : "";
+      this.place(down ? vh - ch - 60 : 60, vw - cw - 16, vw, vh, cw, ch);
+      return;
+    }
+    this.jump.hidden = true;
+    if (!this.engaged && within(deepActive(), this.anchor!)) this.engaged = true;
+    const popup = this.openPopup(r);
     this.ring.hidden = false;
-    Object.assign(this.ring.style, { top: `${r.top - 4}px`, left: `${r.left - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
-    const below = r.bottom + 12 + ch < vh;
-    const top = below ? r.bottom + 12 : Math.max(8, r.top - ch - 12);
-    const left = Math.min(Math.max(8, r.left), vw - cw - 8);
-    Object.assign(this.card.style, { top: `${top}px`, left: `${left}px` });
+    // Dim only before the user engages and while nothing is open: popups must never sit behind the dim.
+    this.ring.classList.toggle("dim", this.dim && !this.engaged && !popup);
+    Object.assign(this.ring.style, { top: `${seen.top - 4}px`, left: `${seen.left - 4}px`, width: `${seen.right - seen.left + 8}px`, height: `${seen.bottom - seen.top + 8}px` });
+
+    // Keep clear of the target and its open popup; prefer the side when a popup is open (it usually drops below).
+    const avoid = popup ? union(seen, popup) : seen;
+    const midTop = Math.min(Math.max(8, r.top), vh - ch - 8);
+    const midLeft = Math.min(Math.max(8, r.left), vw - cw - 8);
+    const below = { top: avoid.bottom + GAP, left: midLeft };
+    const above = { top: avoid.top - GAP - ch, left: midLeft };
+    const right = { top: midTop, left: avoid.right + GAP };
+    const left = { top: midTop, left: avoid.left - GAP - cw };
+    // Fields go beside: below a field is where its dropdown/calendar opens and where the next field is.
+    const order = popup || this.isField() ? [right, left, above, below] : [below, above, right, left];
+    const fits = (p: { top: number; left: number }) => p.top >= 8 && p.left >= 8 && p.top + ch <= vh - 8 && p.left + cw <= vw - 8
+      && !overlaps({ top: p.top, left: p.left, bottom: p.top + ch, right: p.left + cw }, avoid);
+    const pick = order.find(fits)
+      // Nothing fits beside it (huge target, small window): a corner clear of it, else the bottom-right corner.
+      ?? [{ top: 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: 8 }, { top: 8, left: 8 }].find(fits)
+      ?? { top: vh - ch - 8, left: vw - cw - 8 };
+    this.place(pick.top, pick.left, vw, vh, cw, ch);
+  }
+
+  private isField(): boolean {
+    const a = this.anchor;
+    if (!a) return false;
+    if (/^(input|select|textarea)$/.test(a.localName)) return !/^(button|submit|reset|image)$/i.test(a.getAttribute("type") ?? "");
+    return /^(combobox|textbox|searchbox|listbox|spinbutton)$/.test(a.getAttribute("role") ?? "") || a.getAttribute("contenteditable") === "true";
+  }
+
+  private place(top: number, left: number, vw: number, vh: number, cw: number, ch: number): void {
+    const t = Math.max(8, Math.min(top, vh - ch - 8)), l = Math.max(8, Math.min(left, vw - cw - 8));
+    Object.assign(this.card.style, { top: `${t}px`, left: `${l}px` });
   }
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
+    this.offs.forEach((f) => f());
+    this.offs = [];
     this.host.remove();
   }
 }

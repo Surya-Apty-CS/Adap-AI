@@ -10,12 +10,25 @@ import type { DiscoveryConfig } from "./config.js";
 import { isPlaceholderName, labelFromKeys } from "@adap/dom-engine";
 import { classifyRisk, isFormOpener, isMenuFormOpener } from "./risk.js";
 
-/** What to call a control in guides: its accessible name, or for placeholder names ("Select One") its id/name key humanised. */
-export function fieldLabel(e: Pick<UIElement, "accessibleName" | "stableAttributes" | "context">): string {
-  const name = e.accessibleName.trim();
+/**
+ * What to call a control in guides: its accessible name; for empty or placeholder names ("Select One")
+ * the caption shown next to it ("Start Date"), else its id/name key humanised. "" when nothing is usable.
+ */
+export function fieldLabel(e: Pick<UIElement, "accessibleName" | "stableAttributes" | "context"> & { visualLabel?: string | undefined; labelSource?: string | undefined }): string {
+  // A reviewer's label wins, also over a name that is really the field's current value ("Net 30").
+  if (e.labelSource === "review" && e.visualLabel?.trim()) return e.visualLabel.trim();
+  const name = e.accessibleName.trim().replace(/\s*\*$/, "");
   if (!isPlaceholderName(name)) return name;
+  if (e.visualLabel?.trim()) return e.visualLabel.trim();
   const attrs = e.stableAttributes as Record<string, string | undefined>;
-  return labelFromKeys([attrs.name, attrs.id, ...(e.context.ancestors ?? []).flatMap((a) => [a.attrs?.name, a.attrs?.id])]) ?? name;
+  return labelFromKeys([attrs.name, attrs.id, ...(e.context.ancestors ?? []).flatMap((a) => [a.attrs?.name, a.attrs?.id])]) ?? "";
+}
+
+/** A date picker (native, or a calendar widget such as PrimeNG p-calendar / a "datepicker" wrapper). */
+function isDatePicker(e: Pick<UIElement, "inputType" | "stableAttributes" | "context">): boolean {
+  if (e.inputType && /^(date|datetime-local|month|week|time)$/.test(e.inputType)) return true;
+  const keys = [e.stableAttributes.id, e.stableAttributes.name, ...(e.context.ancestors ?? []).flatMap((a) => [a.tag, a.attrs?.id, a.attrs?.name])];
+  return keys.some((k) => !!k && /calendar|date-?picker|datepicker|datetime/i.test(k));
 }
 
 const VERB_TEXT: Record<string, (name: string, role: string) => string> = {
@@ -26,7 +39,28 @@ const VERB_TEXT: Record<string, (name: string, role: string) => string> = {
   lookup: (n) => `Search for and select **${n}**`,
   check: (n) => `Tick **${n}**`,
   navigate: (n) => `Go to **${n}**`,
+  date: (n) => `Pick a date for **${n}**`,
 };
+
+/**
+ * The balloon text for a step on element e. Unnamed controls say what they are ("Pick a date",
+ * "Choose a value") without a fake name; the extension fills in the live label when it finds one.
+ */
+function stepText(action: string, e: UIElement): string {
+  const label = fieldLabel(e);
+  const input = ["fill", "select", "choose", "lookup"].includes(action);
+  const verb = input && isDatePicker(e) ? "date" : action;
+  // No label at all: "this field" is a placeholder the extension swaps for the live label (relabelInstruction).
+  return (VERB_TEXT[verb] ?? VERB_TEXT.click!)(label || (input || action === "check" ? "this field" : "this"), e.role) + ".";
+}
+
+/** How the extension can find the field by its label when stored selectors stop matching. */
+function targetOf(e: UIElement): GuideStepTemplate["target"] | undefined {
+  const label = fieldLabel(e);
+  if (!label) return undefined;
+  const area = e.context.dialog ?? e.context.form ?? e.context.heading;
+  return { label, role: e.role, match: "exact", ...(area ? { area } : {}) };
+}
 
 /**
  * Attach verified elements to label anchors where discovery saw a matching field (same accessible name,
@@ -179,7 +213,8 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
       const hint = c?.stepHints[e.accessibleName] ?? c?.stepHints[fieldLabel(e)];
       steps.push({
         ...base, kind: "action", element: refOf(e),
-        instruction: (VERB_TEXT[st.action] ?? VERB_TEXT.click!)(fieldLabel(e) || "this", e.role) + ".",
+        instruction: stepText(st.action, e),
+        ...(isInput && isPlaceholderName(e.accessibleName) && targetOf(e) ? { target: targetOf(e)! } : {}),
         ...(hint ? { detail: hint } : {}),
         required: isInput ? e.state.required : true,
         // Only for fields that were empty when discovered: on edit forms values are pre-filled by design.
@@ -199,7 +234,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
         const t = i.expectation?.validationMessageIncludes ?? i.expectation?.textVisible;
         return o?.outcome === "expectation-met" && t ? [t] : [];
       });
-    const requiredNames = steps.filter((s) => s.kind === "action" && s.required && s.action !== "click").map((s) => s.element!.name);
+    const requiredNames = steps.filter((s) => s.kind === "action" && s.required && s.action !== "click").map((s) => fieldLabel(el.get(s.element!.elementId) ?? { accessibleName: s.element!.name, stableAttributes: {}, context: { ancestors: [], shadowHosts: [], inClosedShadowRoot: false } })).filter(Boolean);
     const lastNav = steps.at(-1)?.completion.urlTemplate;
     processes.push({
       id: sid,
@@ -251,7 +286,8 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
         const action = e.role === "checkbox" ? "check" : e.tag === "select" ? "select" : e.role === "combobox" ? "choose" : "fill";
         return {
           id: `${id}-${n}`, kind: "action", action, element: refOf(e), pageTemplate: formPage, ordering: "any-order", ...(group ? { group } : {}),
-          instruction: VERB_TEXT[action]!(fieldLabel(e) || "this field", e.role) + ".", required: e.state.required,
+          instruction: stepText(action, e), required: e.state.required,
+          ...(targetOf(e) && isPlaceholderName(e.accessibleName) ? { target: targetOf(e)! } : {}),
           skipIfFilled: e.state.hasValue === false, completion: { kind: "value" }, status: "unverified",
         };
       };
@@ -262,7 +298,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
         aliases: [`new ${object}`, `create ${object}`, `add ${object}`, `add a ${object}`, `create a ${object}`],
         verbs: ["create", "new", "add", "make"], terms: [],
         startPageTemplate: startPage,
-        prerequisites: fields.some((f) => f.state.required) ? [`Have these ready: ${fields.filter((f) => f.state.required).map(fieldLabel).join(", ")}.`] : [],
+        prerequisites: fields.some((f) => f.state.required) ? [`Have these ready: ${fields.filter((f) => f.state.required).map(fieldLabel).filter(Boolean).join(", ")}.`] : [],
         steps: [
           { id: `${id}-0`, kind: "action", action: "click", element: refOf(opener), pageTemplate: startPage, ordering: "sequence",
             instruction: `Click **${opener.accessibleName}**.`, required: true, skipIfFilled: false,

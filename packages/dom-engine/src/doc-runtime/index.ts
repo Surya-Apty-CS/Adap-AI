@@ -7,7 +7,8 @@ import { accessibleName } from "../accessible-name.js";
 import { resolveOne } from "../analyze.js";
 import { isInteractive, roleOf } from "../roles.js";
 import { composedParent, walkDeep } from "../traverse.js";
-import { isPlaceholderName, labelFromKeys } from "../field-label.js";
+import { isPlaceholderName } from "../field-label.js";
+import { keyLabel, visualLabel } from "../visual-label.js";
 
 export interface Anchor {
   label: string;
@@ -68,11 +69,11 @@ const visible = (el: Element) => {
   return r.width > 0 && r.height > 0;
 };
 
-/** The element's own name/id, then up to four ancestors' (nearest first), as a readable label. */
-function derivedLabel(el: Element): string | null {
-  const keys: (string | null)[] = [];
-  for (let c: Element | null = el, i = 0; c && i < 5; c = c.parentElement, i++) keys.push(c.getAttribute("name"), c.id || null);
-  return labelFromKeys(keys);
+/** A placeholder-named field's other names: the caption shown next to it, its id/name key ("contactType" → "Contact Type"). */
+function derivedLabels(el: Element): string[] {
+  let caption: string | null = null;
+  try { caption = visualLabel(el); } catch { /* hostile DOM */ }
+  return [caption, keyLabel(el)].filter((x): x is string => !!x);
 }
 
 /** One pass over the page: accessible name → interactive elements. Rebuild after DOM changes. */
@@ -83,9 +84,9 @@ export class LabelIndex {
       if (!isInteractive(el)) return;
       let name = "";
       try { name = accessibleName(el, 200).name; } catch { return; }
-      // Placeholder-only names ("Select One"): also index the field by its wrapper's id/name ("contactType" → "contact type").
-      const derived = isPlaceholderName(name) ? derivedLabel(el) : null;
-      for (const k of new Set([norm(name), derived ? norm(derived) : ""])) {
+      // Placeholder-only names ("Select One"): also index the field by its caption and its wrapper's id/name.
+      const derived = isPlaceholderName(name) ? derivedLabels(el) : [];
+      for (const k of new Set([norm(name), ...derived.map(norm)])) {
         if (k) (this.byName.get(k) ?? this.byName.set(k, []).get(k)!).push({ el, role: roleOf(el) });
       }
     });

@@ -4,6 +4,8 @@
  * and in jsdom for unit tests. Never returns input values or the raw DOM.
  */
 import { accessibleName } from "./accessible-name.js";
+import { isPlaceholderName } from "./field-label.js";
+import { labelHints, visualLabel } from "./visual-label.js";
 import { LANDMARK_ROLES, isInteractive, roleOf } from "./roles.js";
 import { QueryEngine } from "./picker/index.js";
 import { buildCandidates, resolveCandidate, type RoleNameIndex } from "./selectors.js";
@@ -14,6 +16,9 @@ import type { RawElement, ScanOptions, ScanResult, SelectorCheck } from "./types
 
 const KEPT_ARIA = ["aria-expanded", "aria-selected", "aria-checked", "aria-pressed", "aria-haspopup", "aria-required",
   "aria-invalid", "aria-disabled", "aria-current", "aria-readonly", "aria-controls", "aria-autocomplete"];
+
+/** Roles whose guide text names the field ("Enter **Start Date**"): worth looking for a visible caption. */
+const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "listbox", "spinbutton", "checkbox", "radio", "switch", "slider"]);
 
 function isVisible(el: Element, useLayout: boolean): boolean {
   if (useLayout && typeof (el as HTMLElement).checkVisibility === "function") {
@@ -173,6 +178,15 @@ export function scanDocument(doc: Document = document, opts: ScanOptions = {}): 
       role,
       accessibleName: name.slice(0, max),
       nameSource: source,
+      ...(FIELD_ROLES.has(role) && isPlaceholderName(name) ? (() => {
+        const v = visualLabel(el);
+        if (v) return { visualLabel: v };
+        // No caption by structure: look the way a person does (left / above), keep every candidate for review,
+        // and use a caption beside or above the field (with no other field in between) as its label.
+        const hints = labelHints(el);
+        const geo = hints.find((h) => h.how === "left" || h.how === "above");
+        return hints.length ? { labelHints: hints, ...(geo ? { visualLabel: geo.text } : {}) } : {};
+      })() : {}),
       ...(tag === "input" ? { inputType: (el as HTMLInputElement).type } : {}),
       aria,
       stableAttributes: stable,

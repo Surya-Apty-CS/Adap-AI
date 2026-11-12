@@ -2,11 +2,15 @@
  * pnpm discover [--tenant <id> --app <appId>] [--provider auto|deterministic|anthropic] [--headed] [--base-url URL] [--out DIR] [--resume]
  * Without --app: the built-in demo CRM. With it: the tenant's application config from the database.
  * --resume: continue from output/<app>/latest (skip the crawl, run only the probes/scenarios not done yet).
+ * --assist [--assist-read-only <regex>] [--assist-idle <min>]: a reviewer works alongside: unlabeled fields are
+ *   queued live (tenant-data/<t>/<app>/live/gaps.jsonl), then the browser stays open for commands (live/commands.jsonl).
  * Starts the demo CRM in-process unless --base-url points at a running instance.
  */
+import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { startDemoServer } from "@adap/demo-crm";
 import { demoConfig, resolveConfig } from "../config-source.js";
+import { loadLabels } from "../labels.js";
 import { runPipeline } from "../pipeline.js";
 import { loadLatestRun, saveRun } from "../store.js";
 import { AnthropicStoryProvider } from "../story/anthropic.js";
@@ -56,7 +60,15 @@ try {
   // Page digests for story writing: tenant apps under the git-ignored tenant-data/, the demo under output/.
   const digestDir = flag("no-digest") ? null : resolved.isDemo ? resolve(outDir, config.appId, "digests") : resolve("tenant-data", resolved.tenant!, config.appId, "digests");
   if (flag("resume") && !resumeFrom) console.log(`No previous run in ${outDir}/${config.appId}/latest: running from scratch.`);
-  const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, { headed: flag("headed"), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir });
+  // --assist: a reviewer works alongside (gap queue during the run, then commands in a browser kept open). Tenant apps only.
+  const assistDir = flag("assist") ? (resolved.isDemo ? resolve(outDir, config.appId, "live") : resolve("tenant-data", resolved.tenant!, config.appId, "live")) : null;
+  if (assistDir) mkdirSync(assistDir, { recursive: true, mode: 0o700 });
+  const readOnly = opt("assist-read-only", "");
+  const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, {
+    headed: flag("headed"), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir, rescan: flag("rescan"),
+    ...(resolved.isDemo ? {} : { loadLabels: () => loadLabels(resolved.tenant!, config.appId) }),
+    ...(assistDir ? { assist: { dir: assistDir, readOnly: readOnly ? new RegExp(readOnly, "i") : null, idleMinutes: Number(opt("assist-idle", "60")) } } : {}),
+  });
   const dir = saveRun(outDir, run, story, report, knowledge);
   // Database configured: store the knowledge as a new version for the tenant (--tenant, default "local").
   if (process.env.DATABASE_URL) {

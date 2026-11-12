@@ -33,6 +33,8 @@ export class RunState {
   sessionExpired = false;
   /** Called whenever a page's knowledge changes (scanned, or a probe on it finished): live digests. */
   onPageUpdated: ((pageId: string) => void) | null = null;
+  /** Called with the elements a scan found for the first time (the assist bridge's gap queue). */
+  onNewElements: ((pageId: string, ids: string[]) => void) | null = null;
   /** Pages the previous run already had (--resume): the crawl is skipped for them. */
   resumedFrom: string | null = null;
 
@@ -124,12 +126,18 @@ export class RunState {
   register(pageId: string, scans: FrameScan[], evidence: Evidence): { ids: string[]; visible: Set<string> } {
     const page = this.pages.get(pageId)!;
     const { ids, visible, raw } = this.identify(pageId, scans);
+    const fresh: string[] = [];
     for (const id of ids) {
       const known = this.elements.get(id);
       if (known) {
         // Options often render only once a dropdown is open: keep the richest list seen.
         const o = raw.get(id)!.raw.options;
         if (o && o.length > (known.options?.length ?? 0)) known.options = o;
+        // Captions can render late (lazy form sections): keep the first one seen.
+        const v = raw.get(id)!.raw.visualLabel;
+        if (v && !known.visualLabel) known.visualLabel = v;
+        const h = raw.get(id)!.raw.labelHints;
+        if (h?.length && !known.labelHints?.length) known.labelHints = h;
         continue;
       }
       const { raw: r, fs } = raw.get(id)!;
@@ -150,12 +158,16 @@ export class RunState {
       if (r.navigateHref) this.navigateHrefs.set(id, r.navigateHref);
       this.elements.set(id, {
         id, pageId, framePath: fs.framePath, tag: r.tag, role: r.role, accessibleName: r.accessibleName, nameSource: r.nameSource,
+        ...(r.visualLabel ? { visualLabel: r.visualLabel } : {}),
+        ...(r.labelHints?.length ? { labelHints: r.labelHints } : {}),
         ...(r.inputType ? { inputType: r.inputType } : {}), aria: r.aria, stableAttributes: r.stableAttributes,
         unstableAttributes: r.unstableAttributes, ...(r.href ? { href: r.href } : {}), context: r.context, state: r.state,
         sensitive: r.sensitive, ...(r.options ? { options: r.options } : {}), selectorIds, evidence,
       });
       page.elementIds.push(id);
+      fresh.push(id);
     }
+    if (fresh.length) this.onNewElements?.(pageId, fresh);
     // Frames and page-level facts
     for (const fs of scans) {
       if (fs.framePath.length && !page.frames.some((f) => frameKey(f) === frameKey(fs.framePath))) page.frames.push(fs.framePath);

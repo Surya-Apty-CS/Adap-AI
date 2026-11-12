@@ -131,3 +131,14 @@ describe("stories", () => {
     expect((await store.stories.get("other", "app_example")).processes).toHaveLength(0);
   });
 });
+
+describe("element labels (assigned by review)", () => {
+  it("upserts per element, lists them, and rejects values that are not captions", async () => {
+    expect(await store.elementLabels.put("acme", "app_example", [{ elementId: "el_abc1", label: "Start Date", pageTemplate: "/new", note: "caption left of the field" }], "claude-session", "t")).toBe(1);
+    await store.elementLabels.put("acme", "app_example", [{ elementId: "el_abc1", label: "Contract Start Date" }], "human", "t");
+    expect(await store.elementLabels.list("acme", "app_example")).toEqual([{ elementId: "el_abc1", pageTemplate: "", label: "Contract Start Date", note: "", source: "human" }]);
+    expect(await store.elementLabels.list("other", "app_example")).toEqual([]); // tenant isolation
+    await expect(store.elementLabels.put("acme", "app_example", [{ elementId: "el_abc2", label: "x".repeat(61) }], "human", "t")).rejects.toThrow(/at most 60/);
+    await expect(store.elementLabels.put("acme", "app_example", [{ elementId: "not-an-id", label: "A" }], "human", "t")).rejects.toThrow();
+  });
+});

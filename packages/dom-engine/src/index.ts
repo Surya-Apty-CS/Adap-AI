@@ -8,3 +8,4 @@ export { installClosedShadowRootCapture } from "./shadow-shim.js";
 export * from "./picker/index.js";
 export * from "./doc-runtime/index.js";
 export * from "./field-label.js";
+export { visualLabel, keyLabel, liveFieldLabel, labelHints, type LabelHint } from "./visual-label.js";

@@ -149,6 +149,10 @@ export const UIElement = z.object({
   nameSource: z.enum(["aria-labelledby", "aria-label", "label", "title", "placeholder", "content", "alt", "value-attr", "none"]),
   /** Caption shown next to a field with no usable accessible name (e.g. "Start Date" beside an unlabeled calendar input). UI text only. */
   visualLabel: z.string().optional(),
+  /** Candidate captions found near a field with no label (geometry, DOM, placeholder, column header), for review. UI text only. */
+  labelHints: z.array(z.object({ text: z.string(), how: z.string() })).optional(),
+  /** Who named this element when the page didn't: a reviewer's label (stored in the database, applied to the run). */
+  labelSource: z.enum(["page", "review"]).optional(),
   inputType: z.string().optional(),
   aria: z.record(z.string(), z.string()), // relevant aria-* attributes (no free text values from users)
   stableAttributes: z.record(z.string(), z.string()),
@@ -230,7 +234,8 @@ export type Expectation = z.infer<typeof Expectation>;
 export const UserInteraction = z.object({
   id: InteractionId,
   scenarioId: z.string().optional(), // set when part of an approved scenario
-  source: z.enum(["approved-scenario", "safe-probe"]),
+  /** "assisted": done by a reviewer driving the browser through the assist bridge (same safety policy as approved scenarios). */
+  source: z.enum(["approved-scenario", "safe-probe", "assisted"]),
   pageId: PageId,
   targetElementId: ElementId.nullable(),
   targetQuery: ElementQuery.optional(),

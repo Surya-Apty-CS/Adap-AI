@@ -2,12 +2,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appDigest, globalControls, pageDigest, type DigestSource } from "./digest.js";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import type { ApplicationStory, DiscoveryRun, ValidationReport } from "@adap/shared";
 import type { DiscoveryConfig } from "./config.js";
 import { prepareContext } from "./browser.js";
 import { discoverPages } from "./discover.js";
-import { runSafeProbes, runScenarios } from "./observe.js";
+import { runSafeProbes, runScenarios, snapshot } from "./observe.js";
+import { applyLabels } from "./labels.js";
+import { AssistBridge } from "./assist.js";
 import { RunState } from "./state.js";
 import { BASELINE_LIMITATIONS, generateBaseline } from "./story/deterministic.js";
 import type { AiStoryProvider, StoryInput } from "./story/provider.js";
@@ -20,6 +22,12 @@ export interface PipelineResult { run: DiscoveryRun; story: ApplicationStory; re
 export async function runPipeline(
   config: DiscoveryConfig,
   opts: { headed?: boolean; ai?: AiStoryProvider | null; log?: (s: string) => void; scenariosOnly?: boolean; skipScenarios?: boolean; resumeFrom?: DiscoveryRun | null;
+    /** Reviewed labels (element ID → label), loaded when the run ends. */
+    loadLabels?: () => Promise<Map<string, string>>;
+    /** Assist bridge: live gap queue during the run, then the browser stays open for a reviewer's commands (see assist.ts). */
+    assist?: { dir: string; readOnly?: RegExp | null; idleMinutes?: number };
+    /** --resume --rescan: re-read every known page with the current scanner (new label search, options) before probing. */
+    rescan?: boolean;
     /** Write a readable digest per page here while discovery runs (for whoever writes the stories). */
     digestDir?: string | null } = {},
 ): Promise<PipelineResult> {
@@ -41,6 +49,7 @@ export async function runPipeline(
     state.resumedFrom = opts.resumeFrom.runId;
     log(`Resuming from run ${opts.resumeFrom.runId}: ${state.pages.size} pages, ${state.interactions.filter((i) => i.decision === "executed").length} probes already done`);
   }
+  const bridge = opts.assist ? new AssistBridge(state, opts.assist.dir, log, opts.assist.readOnly ?? null, opts.assist.idleMinutes) : null;
   const browser = await chromium.launch({ headless: !opts.headed });
   try {
     let storageState: string | undefined;
@@ -87,18 +96,25 @@ export async function runPipeline(
     // --scenarios-only: skip the crawl and probes (scenario snapshots still register the pages they touch).
     if (!opts.scenariosOnly) {
       // --resume: the previous run's crawl is reused; only probes and scenarios continue.
-      if (state.resumedFrom) log("1/4 Skipped crawl (resuming: pages come from the previous run)");
+      if (state.resumedFrom && opts.rescan) await phase("1/4 Re-reading known pages (resume --rescan)", () => rescanPages(state, page, log));
+      else if (state.resumedFrom) log("1/4 Skipped crawl (resuming: pages come from the previous run)");
       else await phase("1/4 Discovering pages", () => discoverPages(state, page, log));
       if (!state.sessionExpired) await phase("2/4 Safe probes", () => runSafeProbes(state, page, log));
     } else log("1-2/4 Skipped discovery and probes (--scenarios-only)");
     if (state.sessionExpired) log("2-3/4 Skipped: the session expired. The pages collected so far are still saved.");
     else if (!opts.skipScenarios) await phase("3/4 Scenarios", () => runScenarios(state, page, config.scenarios, log));
     else log("3/4 Skipped scenarios (--skip-scenarios)");
+    if (bridge && !state.sessionExpired) await phase("3b/4 Assist bridge (reviewer drives the browser)", () => bridge.serve(page));
     if (config.resetEndpoint && config.environment === "demo") await page.request.post(new URL(config.resetEndpoint, config.baseUrl).href);
   } finally {
     await browser.close();
   }
 
+  if (opts.loadLabels) {
+    // Labels assigned by review (also during this run, through the assist bridge) before digests and knowledge.
+    try { const n = applyLabels(state.elements.values(), await opts.loadLabels()); if (n) log(`  ${n} reviewed label(s) applied`); }
+    catch (e) { log(`  ✗ could not load reviewed labels: ${(e as Error).message.split("\n")[0]}`); }
+  }
   if (opts.digestDir) {
     const d = appDigest(live());
     for (const p of d.pages) writeFileSync(join(opts.digestDir, p.file), p.text);
@@ -131,4 +147,26 @@ export async function runPipeline(
   const { story, report } = validateStory(draft, run);
   const knowledge = buildKnowledge(run, story, config);
   return { run, story, report, knowledge, sessionExpired: state.sessionExpired, ...(aiError ? { aiError } : {}) };
+}
+
+/**
+ * Resume without re-crawling, but with today's scanner: visit each known page and scan it again. Known
+ * elements keep their IDs and gain what the scanner now finds (captions, label hints, options); new ones
+ * are added. Nothing is clicked. Pages that need a record use the record the previous run opened.
+ */
+async function rescanPages(state: RunState, page: Page, log: (s: string) => void): Promise<void> {
+  const pages = [...state.pages.values()].filter((p) => p.urlTemplate.startsWith("/") && !/^\/error\b/.test(p.urlTemplate) && !state.isLoginUrl(new URL(p.urlTemplate, state.config.baseUrl).href));
+  let done = 0;
+  for (const pg of pages) {
+    try {
+      await page.goto(new URL(pg.exampleUrls[0]!.replace(/=\*/g, "="), state.config.baseUrl).href, { waitUntil: "domcontentloaded" });
+      const snap = await snapshot(state, page, state.newObservationId());
+      state.onPageUpdated?.(snap.pageId);
+      done++;
+    } catch (e) {
+      if (state.sessionExpired) { log("    ✗ session expired while re-reading pages: stopping."); return; }
+      log(`    ✗ could not re-read ${pg.urlTemplate}: ${(e as Error).message.split("\n")[0]}`);
+    }
+  }
+  log(`  re-read ${done}/${pages.length} page(s)`);
 }

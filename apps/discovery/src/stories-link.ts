@@ -29,7 +29,7 @@ export function linkStories(set: StorySet, run: DiscoveryRun | null): { set: Sto
         if (!e) { warnings.push(`${where}: element ${st.elementId} isn't in the latest run; kept as a description only`); delete st.elementId; }
         else {
           st.element = refOf(run!, e);
-          st.target ??= { label: fieldLabel(e), role: e.role, match: "exact", ...(e.context.dialog || e.context.form || e.context.heading ? { area: e.context.dialog ?? e.context.form ?? e.context.heading } : {}) };
+          if (fieldLabel(e)) st.target ??= { label: fieldLabel(e), role: e.role, match: "exact", ...(e.context.dialog || e.context.form || e.context.heading ? { area: e.context.dialog ?? e.context.form ?? e.context.heading } : {}) };
           if (!st.element.selectors.length) warnings.push(`${where}: element has no stable selector; the description will be used`);
         }
       }

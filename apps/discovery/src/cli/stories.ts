@@ -5,6 +5,9 @@
  *   approve [id …]                        approve drafts (all, or the given story ids)
  *   get [--out file.json] [--approved]    print or export the stored stories
  *   coverage                              sections × create/view/edit/delete/find: discovered? story? approved?
+ *   label --element el_… --label "Start Date" [--page /tpl] [--note why]   name a field the page left unlabeled
+ *   label --file labels.json              several: [{ "elementId", "label", "pageTemplate"?, "note"? }]
+ *   labels                                list the reviewed labels
  *
  * Stories are application information: they live in the database (app_stories), never in the repository.
  * Working files go in tenant-data/ (git-ignored).
@@ -37,6 +40,9 @@ try {
     if (!run) throw new Error(`No run for ${appId} in ${outDir}. Run discovery first.`);
     const dir = resolve(opt("out") ?? join("tenant-data", tenant, appId, "digests"));
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const { applyLabels, loadLabels } = await import("../labels.js");
+    const n = applyLabels(run.elements, await loadLabels(tenant, appId));
+    if (n) console.log(`${n} reviewed label(s) applied`);
     const d = appDigest(sourceOf(run));
     for (const p of d.pages) writeFileSync(join(dir, p.file), p.text);
     writeFileSync(join(dir, "INDEX.md"), d.index);
@@ -74,6 +80,17 @@ try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, text);
     console.log(`${coverageTable(rows)}\n\nDetails: ${file}`);
+  } else if (cmd === "label") {
+    const file = opt("file");
+    const items: { elementId: string; label: string; pageTemplate?: string; note?: string }[] = file
+      ? JSON.parse(readFileSync(file, "utf8"))
+      : [{ elementId: opt("element") ?? "", label: opt("label") ?? "", ...(opt("page") ? { pageTemplate: opt("page")! } : {}), ...(opt("note") ? { note: opt("note")! } : {}) }];
+    const n = await withStore((s) => s.elementLabels.put(tenant, appId, items, "claude-session", "stories-cli"));
+    console.log(`Stored ${n} label(s) for ${tenant}/${appId}. They apply when the current run ends (and to digests: pnpm stories digest).`);
+  } else if (cmd === "labels") {
+    const rows = await withStore((s) => s.elementLabels.list(tenant, appId));
+    for (const r of rows) console.log(`${r.pageTemplate || "?"} · ${r.elementId} → "${r.label}"${r.note ? ` (${r.note})` : ""}`);
+    console.log(`${rows.length} label(s).`);
   } else throw new Error(`Unknown command "${cmd}".`);
 } catch (e) {
   console.error((e as Error).message);

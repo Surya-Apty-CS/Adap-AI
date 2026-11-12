@@ -12,12 +12,15 @@ export type ToBackground =
   // from content scripts (tab comes from sender)
   | { type: "guide:step-done"; stepId: string; how: string }
   | { type: "guide:not-found"; stepId: string }
+  /** The live page named a field the stored step text couldn't: keep the side panel's list in sync. */
+  | { type: "guide:relabel"; stepId: string; instruction: string }
   // document-sourced content
   | { type: "content:get" } // from content scripts: tips/rules/checklists for this tab's app
   | { type: "content:for-tab"; tabId: number }
   | { type: "docs:show"; tabId: number; anchorLabel: string }
   | { type: "docs:tip"; tabId: number; tipId: string }
-  | { type: "nav:go"; tabId: number; navigate: NonNullable<Answer["navigate"]> };
+  /** question: asked again after the user picks a record, when the field is on a record page. */
+  | { type: "nav:go"; tabId: number; navigate: NonNullable<Answer["navigate"]>; question?: string };
 
 export type ToContent =
   | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string }
@@ -25,7 +28,11 @@ export type ToContent =
   | { type: "docs:show"; anchorLabel: string }
   | { type: "docs:tip"; tipId: string }
   /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */
-  | { type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] } };
+  | {
+    type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] };
+    /** find: look for the field, highlight it if found, answer {found}, stay silent otherwise. missing: no frame found it, show the note (top frame). */
+    phase?: "find" | "missing";
+  };
 
 export type ContentResult = AppContent | null;
 

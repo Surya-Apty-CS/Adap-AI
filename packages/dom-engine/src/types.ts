@@ -25,6 +25,10 @@ export interface RawElement {
   role: string;
   accessibleName: string;
   nameSource: "aria-labelledby" | "aria-label" | "label" | "title" | "placeholder" | "content" | "alt" | "value-attr" | "none";
+  /** Caption shown next to a field whose accessible name is empty or a placeholder ("Start Date" beside a calendar). */
+  visualLabel?: string;
+  /** Candidate captions when no label was found (for review); see labelHints(). */
+  labelHints?: { text: string; how: string }[];
   inputType?: string;
   aria: Record<string, string>;
   stableAttributes: Record<string, string>;

@@ -79,6 +79,7 @@ export class Store {
         await t.query("DELETE FROM executions WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM app_configs WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM app_stories WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
+        await t.query("DELETE FROM element_labels WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM applications WHERE tenant_id = $1 AND id = $2", [tenantId, appId]);
         await t.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'application.delete', $3, $4)",
           [tenantId, actor, appId, JSON.stringify(removed)]);
@@ -172,6 +173,31 @@ export class Store {
         status: Object.fromEntries(rows.map((r) => [`${r.kind}:${r.id}`, r.status])),
       };
     },
+  };
+
+  // ------------------------------------------------------------ element labels (assigned by review)
+  elementLabels = {
+    /** Upsert labels for unlabeled elements. Captions only (≤ 60 chars). Audited. */
+    put: async (tenantId: string, appId: string, items: { elementId: string; label: string; pageTemplate?: string; note?: string }[], source: "claude-session" | "human", actor: string): Promise<number> => {
+      const clean = items.map((i) => ({ ...i, label: i.label.trim() })).filter((i) => /^el_[a-z0-9_]+$/.test(i.elementId) && i.label && i.label.length <= 60);
+      if (clean.length !== items.length) throw new Error("Each label needs an element ID (el_…) and a caption of at most 60 characters.");
+      await this.db.tx(async (t) => {
+        for (const i of clean) {
+          await t.query(
+            `INSERT INTO element_labels (tenant_id, app_id, element_id, page_template, label, note, source, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (tenant_id, app_id, element_id) DO UPDATE SET label = EXCLUDED.label, page_template = EXCLUDED.page_template, note = EXCLUDED.note,
+               source = EXCLUDED.source, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [tenantId, appId, i.elementId, i.pageTemplate ?? "", i.label, i.note ?? "", source, actor]);
+        }
+        await t.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'element-labels.put', $3, $4)",
+          [tenantId, actor, appId, JSON.stringify({ count: clean.length })]);
+      });
+      return clean.length;
+    },
+    list: async (tenantId: string, appId: string): Promise<{ elementId: string; pageTemplate: string; label: string; note: string; source: string }[]> =>
+      (await this.db.query<{ element_id: string; page_template: string; label: string; note: string; source: string }>(
+        "SELECT element_id, page_template, label, note, source FROM element_labels WHERE tenant_id = $1 AND app_id = $2 ORDER BY page_template, element_id", [tenantId, appId])).rows
+        .map((r) => ({ elementId: r.element_id, pageTemplate: r.page_template, label: r.label, note: r.note, source: r.source })),
   };
 
   // ------------------------------------------------------------ knowledge (immutable versions) + workflow versions

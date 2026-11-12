@@ -570,6 +570,26 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 
 ---
 
+## 2026-11-11 — Learning handbook, phase 2 (Chapters 2 and 3) and full re-read
+
+**What:** `02_JAVASCRIPT_DEEP_DIVE.md` (seven topics, the eight-part template, exercises 2.1–2.8) and `03_TYPESCRIPT.md` (seven topics, exercises 3.1–3.8). Solutions for Chapters 2 and 3 are appended to `EXERCISE_SOLUTIONS.md`. The README index marks Chapters 2 and 3 as written. Every handbook file was re-read after writing, and the architecture guide and README now say they were written against `8f3b187`.
+
+**How it was verified:** every JavaScript example was run with Node 24 (DOM examples with jsdom, the library Vitest uses here). Every TypeScript error quoted is the output of `tsc` 7.0.2 with the repo's `tsconfig.json` flags, and zod outputs come from `tsx` with zod 4. Every `file:line` citation was compared with the source. A script checks every link and anchor, and every function, route, table, script and ADR named in the architecture guide and glossary was grep-verified against the code.
+
+**Corrections the re-read found** (each was checked before the text changed):
+- A plain `interface Window` in a module does not merge with the global `Window`; `declare global` is required.
+- `@ts-expect-error` suppresses the compile error but not the call: a first draft of the `pluck` test crashed at runtime, so the failing calls now sit in a function that is never called.
+- `no-floating-promises` is a typescript-eslint rule, and the repo has no ESLint config.
+- The side panel offers "Skip step" and "Re-plan from here", not "Done"; the file-mode pack cache lives in `packs.ts`.
+- Exercise 1.8 overstated the gap: `server-db.test.ts` already covers invalid JSON, an empty question and an oversized body.
+
+**Alternatives considered for the Chapter 2 codebase task:** the navigation-timer bookkeeping in `background.ts` depends on `chrome` globals, so it cannot be unit-tested as it stands. The task proposes moving it into a small helper with no `chrome` dependency and testing that with fake timers. This is the smaller change; the alternative (an end-to-end test through the real extension) is slower and was not chosen. The exercise is documented, not applied to the repository.
+
+**Repository state:** no code changed by this work. `pnpm typecheck` passes and `pnpm test` passes 166/166 across 13 files. Nothing committed by this work. Note that commit `8f3b187` (made outside this work) picked up the earlier handbook files as they stood at that point.
+
+
+---
+
 ## 2026-11-11 — Third whole-app run: records still not opened (a tooling bug), menu forms still not followed
 
 **Run:** 29 pages, 4,392 elements, 177 clicks, no logout. Same forms reached as the previous run, so coverage is unchanged (26 draft cells, 75 not reached). Recording every row attempt (previous entry) showed the cause at once.
@@ -606,6 +626,41 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 
 ---
 
+## 2026-11-11 — Learning handbook, phase 3 (Chapter 4: browser extensions; Chapter 14: Git, GitHub and deployment)
+
+**What:** `04_BROWSER_EXTENSIONS_MV3.md` (seven topics, a React comparison marked FUTURE CONCEPT, exercises 4.1–4.8) and `14_GIT_DEVOPS_AND_DEPLOYMENT.md` (seven topics on Git internals, the repository's workflow, ignored files and secrets, GitHub, pnpm, configuration and deployment, and CI, with exercises 14.1–14.8). Solutions for both are appended to `EXERCISE_SOLUTIONS.md`. The README index marks both chapters as written.
+
+**How it was verified:** the Chrome API snippets were type-checked with `tsc` against the repo's `@types/chrome`. The router, session-store and `.gitignore` examples were run (Node, and scratch git repositories with a throwaway identity). The git demonstrations (objects, merge conflict, rebase, revert, a secret still reachable after deletion, the divergent-pull message) were run in scratch repositories. Every `file:line` citation was checked, and the link and anchor check passes across all nine handbook files.
+
+**Corrections found while checking:** the manifest's `tabs` permission list had `tabs.sendMessage` removed (it needs no permission); unknown manifest keys are warnings or errors, not always errors; `localhost/*` without a scheme is an invalid pattern; migrations run at server start (`server.ts:50`) as well as from `pnpm db`; ADR 0004 records the build choice, not a React decision.
+
+**Repository state:** no code changed by this work. Nothing committed by this work. The sample CI workflow in Chapter 14 is not validated (no YAML parser is installed offline) and is not in the repository.
+
+
+---
+
+## 2026-11-11 — Learning handbook, phase 4 (Chapters 5 to 13, reference files, interview files)
+
+**What:** Chapters 5 (frontend without a framework, with a Next.js comparison marked FUTURE CONCEPT), 6 (HTML, CSS and browser internals), 7 (backend and APIs), 8 (databases and data modelling), 9 (browser automation and DOM intelligence), 10 (AI and LLM engineering), 11 (application intelligence and knowledge), 12 (software architecture and system design) and 13 (testing and debugging). Also `ADAP_AI_INTERNALS.md` (19 key functions), `INTERVIEW_PREPARATION.md` (a graded question bank) and `INTERVIEW_REVISION.md` (a one-page sheet). Solutions for every exercise in Chapters 5 to 13 are appended to `EXERCISE_SOLUTIONS.md`. The README index marks every chapter and reference file as written.
+
+**How it was verified:** every code example was run against the repository's own modules, or in Node or jsdom, and the printed outputs in the chapters are from those runs. Real-server responses were taken from `startAnswerServer` in file mode. Database behaviour was checked on the repository's migrations in an in-memory PGlite database, including constraint codes and a query plan. The planner's behaviour and the risk rules were run on the demo pack and on sample names. Each `file:line` citation and each test attribution was checked against the source or the test names, and the link and anchor check passes across all 21 handbook files. The unit suite was run with Vitest's JSON reporter: 166 of 166 passing across 13 files. The end-to-end suites were not rerun in this work; their last recorded result (20 of 20) is quoted as such.
+
+**Corrections found while checking** (each was checked before the text changed):
+- The extension's shipped source imports only `shared` and `dom-engine`, and its production `dependencies` are exactly those two. Its `devDependencies` also list the server, persistence, discovery, demo app and Playwright, used by its end-to-end test. The architecture guide and Chapter 12 now say "production" dependencies.
+- The dependency graph omitted discovery's dependency on `guide-core`; corrected.
+- The planner removes completed process steps by id; navigation steps are recomputed from the current page, so completing a navigation id has no effect. Chapter 11 states this.
+- The extension's end-to-end test launches full Chromium headless (the headless shell cannot load extensions) and rebuilds `dist` itself. Chapter 13 previously said headed and warned about stale builds; both corrected.
+- The executions index: the existing `(tenant_id, updated_at DESC)` index already serves the common query; a new index on `(tenant_id, app_id, updated_at DESC)` helps when an application is rare within a large tenant. Stated that way.
+- ADRs 0001 to 0003 are still "proposed" while the code follows them; Chapter 12 says so.
+- Integrity errors are not yet mapped to responses in any source file; Chapter 8 says so.
+
+**Observation (not in the handbook):** in file mode, `GET /api/health` returns application origins and process titles without authentication. This is development-only behaviour (the server binds to loopback), and the data comes from the git-ignored `output/` folder. It is recorded here so the team can decide whether the file-mode health response should carry less.
+
+**Repository state:** no code changed by this work. Nothing committed by this work. `pnpm typecheck` passes; `pnpm test` passes 166 of 166.
+
+
+---
+
 ## 2026-11-11 — Gap-filling resume on the customer sandbox: record pages reached; menu clicks and row clicks hardened
 
 **Result of the resume:** 37 pages (was 29), 7,740 elements, 459 clicks. Six record pages opened for the first time (contact, company, property overview, invoice, event, inventory location), plus Edit Property. Stories: 18 process and 7 page stories added as drafts; coverage went from 26 to 40 draft cells.
@@ -628,6 +683,105 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 
 ---
 
+## 2026-11-11 — Balloons: never cover the app's dropdowns; name every field by its visible label
+
+**Problem (reported from real use):** (1) Step balloons dimmed the whole page with a `0 0 0 9999px` box-shadow around the ring. A dropdown, calendar or lookup list the app opens below the field lies outside the ring, so it appeared greyed out "behind" the overlay. The card was also placed directly below the field, which is exactly where that list opens. (2) Some balloons said "Choose a value for **this field**". Those were calendar/dropdown widgets with no `<label for>`, `aria-label` or `aria-labelledby`. Their caption ("Start Date") sits in a sibling element that discovery never read, and their id (`momentCalendar_undefined`) can't be humanised.
+
+**What changed:**
+- `overlay.ts`
+  - *Dim:* only step balloons dim (info balloons never do). The dim lifts once the user engages with the target (pointer down or focus inside it) or any popup is open.
+  - *Popup detection:* first what the control declares (`aria-controls`/`aria-owns`). Otherwise, while the field is expanded, focused or engaged, visible ARIA popups (`listbox`, `menu`, `tree`, non-modal `dialog`) and the panels of common component libraries within 480px of the field.
+  - *Card placement:* the candidates are right, left, above and below the union of the field and its popup, and the first one that fits on screen without overlapping wins. Form fields try "beside" first: below a field is where its list opens and where the next field is. Buttons and links keep "below" first.
+  - *Modal dialogs:* when the target is inside a modal `<dialog>` or an open popover (top layer), the balloon host is moved into it. Otherwise it renders under the dialog and its buttons are inert. This is re-checked every 250 ms, so it follows dialogs opening and closing.
+  - *Re-rendered targets:* new `retarget()` method.
+  - *Smaller fixes:* the card is clamped on narrow viewports (`max-width`). Info and step state no longer leak between calls (`warn` class, `data-kind`). Document listeners are removed on `destroy()`. A field that is already focused isn't scrolled away.
+- `dom-engine/visual-label.ts` (new): `visualLabel(el)` reads the caption beside a control.
+  - *Where it looks:* earlier siblings at each level, climbing up to six wrappers. For checkboxes and radios it looks at later siblings first.
+  - *Where it stops:* another field, a heading or legend, a form/section/dialog boundary, or a container that holds other fields after this one (that text belongs to the section, not this field).
+  - *What counts as a caption:* short text only (8 words, 60 characters), with `*`, `:` and "(required)" stripped.
+  - *Related helpers:* `liveFieldLabel(el)` = accessible name, else caption, else id/name key. `keyLabel` replaces the private `derivedLabel` in the label index.
+- The analyzer stores the caption as `visualLabel` on placeholder-named fields. It is a separate field from `accessibleName`, because the element signature (identity across runs) is built from the accessible name and must not change. It is added to the `UIElement` schema (optional) and kept through discovery state.
+- `knowledge.ts`:
+  - `fieldLabel()` uses `visualLabel` and returns "" (not the placeholder) when nothing is usable.
+  - Date pickers (native date types, or calendar/datepicker in the id or wrapper tags) get "Pick a date for **X**" instead of "Choose a value for".
+  - Placeholder-named fields get a `target` (label + role + area) so the extension can still find them by caption if the stored selectors stop matching.
+  - "Have these ready" no longer includes empty names.
+- The extension (`relabel.ts`, `content.ts`):
+  - When the stored text still says "**this field**", "**this**" or a placeholder like "**Select One**", the content script swaps in the live label. Packs built before this change benefit without re-running discovery.
+  - The new label is sent to the background (`guide:relabel`) so the side panel's step list matches.
+  - The content script follows a target the framework re-rendered, moving the ring and re-attaching completion detection.
+
+**Why this way:**
+- *Dim:* lifting it on engagement keeps the "look here" cue for the first glance without ever hiding what the app opens. Raising the app's popups above our overlay isn't possible: we can't change the app's stacking contexts.
+- *Field names:* the caption is read from the page because that is what the user sees. The id/name key stays as the next fallback.
+
+**Alternatives considered:**
+- Removing the dim entirely: rejected because it helps on busy pages, and lifting it on engagement solves the complaint.
+- A "cut-out" mask that includes the popup's area: popups appear asynchronously and in arbitrary places, so the mask would lag and flicker.
+- Asking the AI to name the fields: the caption is on the page, so a deterministic read is cheaper and can't invent names.
+- Changing `accessibleName` itself: rejected because it would change element identities and invalidate stored runs.
+
+**Known limits:**
+- A caption that comes after the input for text fields isn't read.
+- A popup that is more than 480px away, or that matches no known role or class, is not avoided. The card can still overlap it, though the dim is lifted once the field is engaged.
+- A step that only has a description (no stored element) can still show an unanchored balloon in the top frame while an iframe shows the anchored one. That is a pre-existing issue, not addressed here.
+- Existing runs have no `visualLabel`. Their packs get the caption only through the extension's live relabel until the app is discovered again.
+
+**Verification:**
+- `pnpm typecheck` clean. Unit tests 173/173, including the new `visual-label.test.ts` and `relabel.test.ts`.
+- A Playwright harness bundled the real `overlay.ts` against a page with a library-style dropdown panel appended to `<body>`, a calendar panel without `aria-controls`, a modal `<dialog>` and a 360px viewport. 22/22 checks passed:
+  - the dim is present before engagement and gone once the list or calendar is open;
+  - the card does not overlap the list, the calendar, the field or the next field;
+  - list options are the top element and clickable;
+  - captions replace "this field";
+  - the balloon lives in the modal, its Done button is clickable, and it follows dialogs that open or close later;
+  - the card stays on screen at 360px;
+  - `retarget` keeps the ring on a re-rendered element.
+- Extension end-to-end test (real Chromium extension on the demo CRM): 10/10 passing. The first run failed one expectation by design: the demo's `<input type="date">` "Close Date" step now reads "Pick a date for **Close Date**" instead of "Enter Close Date". The test was updated to the new wording.
+- Nothing committed.
+
+
+---
+
+## 2026-11-11 — Balloons bring off-screen targets into view
+
+**Problem:** the balloon called `scrollIntoView` once, smoothly, at show time.
+- It was skipped when the field was already focused.
+- It was never checked: if the app reset the scroll, or late layout moved the element, the target stayed off-screen.
+- Re-rendered targets were never scrolled to.
+- A target clipped inside a scrolling panel got a ring drawn over unrelated content.
+- Once the target was off-screen, the card sat in a corner with nothing pointing to it.
+
+**What changed (`overlay.ts`):**
+- *`bringIntoView()`:* if the target isn't comfortably visible, it scrolls it to the centre (every scrolling ancestor, vertical and horizontal). It tries smoothly first, then checks after 700 ms and retries instantly up to 3 times.
+  - It runs on show, on `retarget()`, and even when the field already has focus.
+  - "Comfortably visible" means 90% of it shows, or half a viewport's worth for very large targets. Visibility is clipped by every ancestor whose overflow isn't `visible`, then by the viewport. The list of clipping ancestors is cached for 0.5 s, because the check runs every frame.
+- *Never fights the user:*
+  - A wheel, touch-scroll or page-scroll key stops auto-scrolling for that target.
+  - Keys typed into a field or list (a space, arrows through options) don't count as scrolling.
+- *Off-screen state:* the ring is hidden. The card waits at the edge the target is beyond, and a "↓/↑ Scroll to the highlighted item" button brings the target back. `data-in-view` on the host reflects this.
+- *Partly clipped targets:* the ring is drawn around the visible part only.
+
+**Alternatives considered:**
+- Re-scrolling every time the target leaves the view: rejected, because it fights users who scroll to read the page.
+- `scrollIntoViewIfNeeded`: rejected, because it is non-standard and gives no smooth or centre control across nested containers.
+
+**Known limits:** inside an iframe, "in view" means the iframe's own viewport. If the iframe itself is below the fold of the top page, the check passes and the page isn't scrolled. Chrome's `scrollIntoView` does scroll parent frames when it runs, but the check doesn't account for them.
+
+**Verification:**
+- Browser harness: 40/40 checks passed (18 new). The new checks cover:
+  - targets below the fold, in a scrolling panel that is itself below the fold, and in a horizontally scrolled container;
+  - a focused off-screen target;
+  - the app resetting the scroll mid-scroll;
+  - the user scrolling away (not pulled back, the button shown, the button restores the view);
+  - the ring clipped to a panel;
+  - typing a space in a field.
+- Unit tests 173/173. Extension end-to-end test 10/10. Typecheck clean.
+- Nothing committed.
+
+
+---
+
 ## 2026-11-12 — Test scenarios that create, edit and delete their own records
 
 **What:** the owner authorized creating, editing and deleting records in the customer sandbox, as long as they are the tool's own (named "Adap Test …"). Payments, invoices and receipts are excluded (they can affect balances and may not be deletable once posted). Scenarios are stored in the app config in the database, approved, with `ownedRecordsOnly`.
@@ -646,3 +800,62 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Alternatives considered:** a "create company" scenario on its own: there is no company form anywhere in the app; companies come from the Company field. Guessing the confirmation label instead of optional steps: a wrong guess stops the scenario with the record half-deleted.
 
 **Verification:** typecheck clean; unit 173/173; e2e 20/20. The sandbox e2e test now opens the test record from its list row, skips a confirmation that does not appear, deletes it, and is refused when opening someone else's record by its row.
+
+---
+
+## 2026-11-12 — Learning handbook moved out of the project
+
+**What:** the handbook (`docs/learning-handbook/`, 21 files) was moved to a folder outside the repository, `/Users/surya/Documents/Adap-AI-Learning-Handbook`, and removed from `docs/`. In the moved copy, the README's links to repository documents (`docs/POC.md`, `docs/DEV_NOTES.md`, `docs/decisions/`, `docs/PLAN-M3.md`, `docs/specs/`, the root README) became plain paths, because links from outside the repository cannot resolve. Earlier journal entries that name `docs/learning-handbook/` describe the folder as it was and are kept as history.
+
+**Verification:** the copy holds all 21 files; its internal links and anchors pass the check; the only difference from the original is the README link edit.
+
+**Repository state:** the project no longer contains the handbook. `pnpm typecheck` and `pnpm test` were not affected (no code changed). Nothing committed by this work.
+
+
+---
+
+## 2026-11-12 — "Take me there" (direct navigation to a field): review and fixes
+
+**Reviewed flow:**
+- *Server:* `answerQuestion` calls `resolvePageNavigation` / `resolveFieldNavigation` in `guide-core/fieldnav.ts`, which produce `Answer.navigate`.
+- *Side panel:* sends `nav:go`.
+- *Background:* `goToField` opens the URL in the same tab.
+- *Content script:* `pointAt` highlights the field.
+
+**Bugs found.** Each one was reproduced by a new end-to-end test that fails on the previous code and passes now.
+1. *Redirects used up the highlight.* The waiting highlight was delivered on the tab's next page load, whatever page that was. A redirect hop (login, SSO, a permission page) received it, said "couldn't find", and the highlight was gone. It also never expired.
+2. *Iframes gave contradictory results.* Every frame looked for the field. The iframe holding it highlighted it, while the top frame announced "I couldn't find X" about 8 s later.
+3. *Missing fields got a false "Here is".* The "not found" note still said "Here is **X**." above "I couldn't find **X**".
+4. *Record pages without a record dead-ended.* The user was sent to the list with "open one, then ask again", and picking a record did nothing.
+
+**Fixes:**
+- `background.ts`
+  - *Delivery:* the waiting highlight records the URL path it was sent to (origin + path, not the template, because the pack doesn't carry discovery's `templateRules`). It is delivered only when the tab reaches that path, and expires after 90 s. It listens to full loads and SPA route changes, debounced.
+  - *Already on the page:* if the tab is already there (same URL, or same path when the target has no query), it highlights without reloading, so filters in the query aren't lost.
+  - *Record follow-up:* the side panel now sends the question along. When the field needs a record, the question is kept for 10 minutes. On the user's next navigation away from the list, it is asked again, and if the answer now has a URL for the same field, the extension goes there and highlights it.
+  - *`deliverPoint`:* asks each frame individually (`webNavigation.getAllFrames`) with `phase: "find"`. Frames answer whether they found the field. Only when none did does the top frame show the note (`phase: "missing"`).
+- `doc-guides.ts` / `content.ts`: `pointAt` returns whether it found the field (an asynchronous response) and waits up to 15 s, not 8 s, for slow SPAs. Exact label match only; a prefix match was considered and rejected because it could highlight "Close Date Override" for "Close Date". The not-found note drops the "Here is" line.
+
+**Also:** a unit test from 2026-11-11 (table-layout captions) failed because `visualLabel` was changed in parallel work. Fields in table cells now take only the column header, since neighbouring cells can be record values. The test was updated to that rule; label-value tables without a header row get no caption.
+
+**Verification:**
+- Extension end-to-end test 14/14. Four of those tests are new; run against the previous `background.ts`, `content.ts` and `doc-guides.ts`, all four fail.
+- Unit tests 175/175. Typecheck clean.
+- Not tried on a customer app.
+- Nothing committed.
+
+
+---
+
+## 2026-11-12 — Assist bridge: a reviewer works alongside discovery; label hints; reviewed labels; resume --rescan
+
+**What:** the owner asked for the reviewer (Claude in a session) to act as a bridge for the tool: name the fields the tool can't, live, and do by hand what the tool skipped, with the tool reading every page that opens.
+- **Label hints (scanner):** for a field with no label (511 visible fields on the customer sandbox), look the way a person does: a caption on the same line to the left, or just above, with no other field between (geometry, up to 12 wrappers up), a deeper DOM caption search, placeholder, tooltip, aria-describedby, and the column header in a table. A left/above caption becomes the field's label; every candidate is kept on the element (`labelHints`) for review. Table cells are never captions: their text may be a record's value (only the column header names a field in a table).
+- **Live gap queue (`--assist`):** every unlabeled field, as it is found, goes to `tenant-data/<t>/<app>/live/gaps.jsonl` with hints and the labelled fields before and after it.
+- **Reviewed labels:** `pnpm stories label --element el_… --label "…"` (or `--file`) stores them in `element_labels` (migration 004), keyed by the stable element ID. They are applied when a run ends (before digests and knowledge) and by `pnpm stories digest`. A reviewed label wins over everything, including a "name" that is really the field's current value.
+- **Assist bridge:** after the tool's own pass the browser stays open. `live/handoff.md` lists what the tool skipped (failed clicks, lists with no record opened, refused form openers, stopped scenario steps, unlabeled fields per page). The reviewer appends commands to `live/commands.jsonl` (goto, scan, click / fill / choose / lookup by element ID or role + label, click-text, press, open-record, inspect with a crop, shot, handoff, done); results go to `live/results.jsonl`. Every action goes through `act()` (recorded as source "assisted", page scanned before and after). Hard rules: destructive actions only on records named with the test-data prefix that the reviewer opened, never "external" actions, only safe clicks on pages matching `--assist-read-only <regex>` (passed on the command line, so tenant paths stay out of the code). Screenshots are deleted at "done".
+- **`--resume --rescan`:** re-reads every known page with the current scanner before probing (known elements keep their IDs and gain captions, hints and options), so improvements apply without a fresh run that would replace the previous one.
+
+**Alternatives considered:** pausing discovery for an answer on every unlabeled field (slow: hundreds of round trips); labels applied only after the run (works, but the bridge lets the reviewer also open what the tool skipped while the session is alive); hot-reloading scanner code mid-run (fragile; rescan does the same safely).
+
+**Verification:** typecheck clean; unit 176/176; e2e 24/24 (with the extension work of the other session). Bridge driven end to end on the demo app (navigate, fill, a refused destructive text click, screenshot, done → screenshots removed). Resume + rescan on the demo re-read 11/11 pages with the same 134 elements.
