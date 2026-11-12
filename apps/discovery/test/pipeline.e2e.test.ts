@@ -99,9 +99,13 @@ describe("scoped discovery in a sandbox: owned-record deletes only", () => {
         base.scenarios.find((s) => s.id === "create-account")!,
         { id: "delete-own-account", title: "Delete the account we created", startPath: "/accounts", purpose: "process" as const, approved: true, resetBefore: false, ownedRecordsOnly: true,
           steps: [
-            { action: "click" as const, target: { role: "link", name: "Adap Test Account", match: "prefix" as const }, acceptDialog: false, expect: { urlTemplate: "/accounts/{id}" } },
+            // Opened from its list row (as in apps whose rows are not links); a confirmation that never appears is skipped.
+            { action: "open-record" as const, target: { role: "row", name: "Adap Test Account", match: "prefix" as const }, acceptDialog: false },
+            { action: "click" as const, target: { role: "button", name: "Yes, continue", match: "exact" as const }, acceptDialog: false, optional: true },
             { action: "click" as const, target: { role: "button", name: "Delete account", match: "exact" as const }, acceptDialog: true, expect: { urlTemplate: "/accounts" } },
           ] },
+        { id: "open-other-row", title: "Try to open an existing account from its row", startPath: "/accounts", purpose: "process" as const, approved: true, resetBefore: false, ownedRecordsOnly: true,
+          steps: [{ action: "open-record" as const, target: { role: "row", name: "Initech", match: "prefix" as const }, acceptDialog: false }] },
         { id: "delete-other-account", title: "Try to delete an existing account", startPath: "/accounts", purpose: "process" as const, approved: true, resetBefore: false, ownedRecordsOnly: true,
           steps: [
             { action: "click" as const, target: { role: "link", name: "Initech", match: "exact" as const }, acceptDialog: false, expect: { urlTemplate: "/accounts/{id}" } },
@@ -125,6 +129,9 @@ describe("scoped discovery in a sandbox: owned-record deletes only", () => {
     const other = scoped.run.interactions.filter((i) => i.scenarioId === "delete-other-account");
     expect(other.map((i) => i.decision)).toEqual(["executed", "skipped-environment"]);
     expect(other[1]!.decisionReason).toMatch(/no "Adap Test…" record was opened/);
+    const row = scoped.run.interactions.filter((i) => i.scenarioId === "open-other-row");
+    expect(row.map((i) => i.decision)).toEqual(["skipped-target-not-found"]);
+    expect(row[0]!.decisionReason).toMatch(/Only records named "Adap Test…"/);
     const html = await (await fetch(`${sandboxServer.baseUrl}/accounts`)).text();
     expect(html).toContain("Initech");
     expect(html).not.toContain("Adap Test Account");

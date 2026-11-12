@@ -10,7 +10,12 @@ import { Checklist, DocSource, FieldTip, ValidationRule } from "./knowledge.js";
 import { ElementQuery, Environment, Expectation } from "./model.js";
 
 export const ScenarioStep = z.object({
-  action: z.enum(["click", "fill", "select", "check", "choose", "lookup"]),
+  /**
+   * "open-record": open a record from the list on screen by clicking the row whose text contains
+   * target.name. Only for records this tool created: the name must start with the testDataPrefix.
+   */
+  action: z.enum(["click", "fill", "select", "check", "choose", "lookup", "open-record"]),
+  /** Role + accessible name, or the field's visible label (some apps name every dropdown "Select One"). */
   target: ElementQuery,
   /**
    * Safe, fake sample data only. Placeholders resolved at run time:
@@ -20,6 +25,8 @@ export const ScenarioStep = z.object({
   value: z.string().optional(),
   /** Accept the browser confirm() dialog this step opens (e.g. "Delete this record?"). Default: dismiss. */
   acceptDialog: z.boolean().default(false),
+  /** Skip this step, without stopping the scenario, when its target isn't on screen (a confirmation button that may not appear). */
+  optional: z.boolean().optional(),
   expect: Expectation.optional(),
 });
 

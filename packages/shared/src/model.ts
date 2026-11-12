@@ -147,6 +147,8 @@ export const UIElement = z.object({
   role: z.string(),
   accessibleName: z.string(), // truncated, never contains input values
   nameSource: z.enum(["aria-labelledby", "aria-label", "label", "title", "placeholder", "content", "alt", "value-attr", "none"]),
+  /** Caption shown next to a field with no usable accessible name (e.g. "Start Date" beside an unlabeled calendar input). UI text only. */
+  visualLabel: z.string().optional(),
   inputType: z.string().optional(),
   aria: z.record(z.string(), z.string()), // relevant aria-* attributes (no free text values from users)
   stableAttributes: z.record(z.string(), z.string()),
@@ -210,6 +212,8 @@ export const ElementQuery = z.object({
   name: z.string(),
   /** "prefix": accessible name starts with `name` (for records named "Adap Test Opportunity <run>"). */
   match: z.enum(["exact", "prefix"]).default("exact"),
+  /** The n-th visible match (1-based) in reading order, when the same label appears more than once ("New" per list). */
+  nth: z.number().int().min(1).optional(),
 });
 
 export const Expectation = z.object({

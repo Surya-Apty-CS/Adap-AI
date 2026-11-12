@@ -115,8 +115,9 @@ export function generateBaseline(input: StoryInput): StorySection {
       continue;
     }
     const start = pageById.get(ints[0]!.pageId)!;
-    const obsIds = ints.map((i) => obsByInteraction.get(i.id)!.id);
-    const steps: ProcessStep[] = ints.map((i, n) => {
+    const obsIds = ints.map((i) => obsByInteraction.get(i.id)?.id).filter((x): x is string => !!x);
+    // Steps on an element; opening a list row (scenario "open-record") has none and is left to the stories' words.
+    const steps: ProcessStep[] = ints.filter((i) => i.targetElementId).map((i, n) => {
       const e = el.get(i.targetElementId!)!;
       const o = obsByInteraction.get(i.id)!;
       const formGroup = ["fill", "select", "check", "choose", "lookup"].includes(i.action) ? (e.context.form ?? e.context.dialog) : undefined;

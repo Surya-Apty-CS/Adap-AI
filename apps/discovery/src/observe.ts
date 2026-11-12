@@ -11,6 +11,7 @@ import type { Expectation, InteractionObservation, Risk, UIElement, UserInteract
 import { targetFor, scanAllFrames, scanOptionsOf, settle, type FrameScan } from "./browser.js";
 import type { Scenario } from "./config.js";
 import { priorityTerms, resolveLinkTargets } from "./discover.js";
+import { fieldLabel } from "./knowledge.js";
 import { classifyRisk, isEditOpener, isFormOpener, isMenuFormOpener } from "./risk.js";
 import { observed, type RunState, SessionExpiredError } from "./state.js";
 import { sanitizedUrl, toUrlTemplate } from "./url-template.js";
@@ -50,10 +51,14 @@ export function policy(env: string, risk: Risk, source: UserInteraction["source"
   return { run: true, decision: "executed", reason: `Risk '${risk}': approved scenario in ${env} environment.` };
 }
 
-function findByQuery(state: RunState, pageId: string, ids: string[], q: { role: string; name: string; match?: "exact" | "prefix" }): UIElement | undefined {
+function findByQuery(state: RunState, pageId: string, ids: string[], q: { role: string; name: string; match?: "exact" | "prefix"; nth?: number }): UIElement | undefined {
   const want = q.name.trim().toLowerCase();
   const hit = (n: string) => (q.match === "prefix" ? n.toLowerCase().startsWith(want) : n.toLowerCase() === want);
-  const cands = ids.map((id) => state.elements.get(id)!).filter((e) => e.pageId === pageId && e.role === q.role && hit(e.accessibleName));
+  const onPage = ids.map((id) => state.elements.get(id)!).filter((e) => e.pageId === pageId && e.role === q.role);
+  // The accessible name first; else the field's visible label (dropdowns named "Select One" labelled "Contact Type").
+  const byName = onPage.filter((e) => hit(e.accessibleName.trim()));
+  const cands = byName.length ? byName : onPage.filter((e) => hit(fieldLabel(e)));
+  if (q.nth) return cands.filter((e) => e.state.visible)[q.nth - 1];
   return cands.find((e) => e.state.visible) ?? cands[0];
 }
 
@@ -88,7 +93,7 @@ async function verify(page: PwPage, exp: Expectation | undefined, after: Snapsho
 /** Perform one interaction on the current page and record everything about it. */
 async function act(
   state: RunState, page: PwPage, log: Log,
-  spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix" }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string };
+  spec: { source: UserInteraction["source"]; scenarioId?: string; approved: boolean; action: UserInteraction["action"]; value?: string; expect?: Expectation; query?: { role: string; name: string; match?: "exact" | "prefix"; nth?: number }; elementId?: string; owned?: { required: boolean; opened: boolean; prefix: string };
     /** Probe only: open a dropdown to read its options (nothing typed or selected), then press Escape. */
     peek?: boolean },
   index: number,
@@ -445,15 +450,16 @@ export async function clickMenuItemInPage(page: PwPage, role: string, name: stri
   return false;
 }
 
-export const FIND_FIRST_ROW_JS = `(() => {
+const ROW_SPOTS_FN = `(want) => {
   const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const txt = (el) => (el.textContent || "").trim();
   document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
   const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
     vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && txt(r).length > 0
     && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
-  const row = rows[0];
-  if (!row) return { how: "no-list", rows: 0, spots: 0 };
+  // want: text the row must contain (a record this tool created), else the first data row.
+  const row = want ? rows.find((r) => txt(r).toLowerCase().includes(want.toLowerCase())) : rows[0];
+  if (!row) return { how: want ? "no-matching-row" : "no-list", rows: rows.length, spots: 0 };
   // Where a person would click to open the record, best first: a real link; text that looks clickable
   // (pointer cursor, not a checkbox/button/menu); then the text cells in column order. Up to 4 spots.
   const spots = [];
@@ -467,7 +473,8 @@ export const FIND_FIRST_ROW_JS = `(() => {
   if (!spots.length) spots.push(row);
   spots.forEach((el, i) => el.setAttribute("data-adap-row", String(i)));
   return { how: row.querySelector("a[href]:not([href^='javascript']):not([href='#']):not([href^='mailto']):not([href^='tel']):not([href^='mailto']):not([href^='tel'])") ? "row-link" : "cell", rows: rows.length, spots: spots.length };
-})()`;
+}`;
+export const FIND_FIRST_ROW_JS = `(${ROW_SPOTS_FN})(null)`;
 
 async function openRecords(state: RunState, page: PwPage, log: Log): Promise<void> {
   // Opening a record is following a link: a scoped crawl at depth 0 stays on its own pages.
@@ -574,6 +581,62 @@ function recordRefusal(state: RunState, pg: { id: string; urlTemplate: string; t
 }
 
 /** Approved (and unapproved) scenarios from the config. */
+/**
+ * Scenario step "open-record": open the list row whose text contains `name`, a record this tool created
+ * (the name must start with the testDataPrefix, so nobody else's record is opened by a scenario on purpose).
+ * Clicks the same spots as openRecords (link, clickable text, cells) until the page changes.
+ */
+async function openOwnedRecord(state: RunState, page: PwPage, log: Log, sc: Scenario, index: number, name: string): Promise<boolean> {
+  const id = `int_${sc.id}-${index}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  const interaction: UserInteraction = { id, scenarioId: sc.id, source: "approved-scenario", pageId: "", targetElementId: null,
+    targetQuery: { role: "row", name, match: "prefix" }, action: "click", risk: "safe", decision: "executed", decisionReason: "" };
+  const prefix = state.config.testDataPrefix;
+  const obsId = state.newObservationId();
+  const before = await snapshot(state, page, obsId);
+  interaction.pageId = before.pageId;
+  state.interactions.push(interaction);
+  const fail = (reason: string) => {
+    interaction.decision = "skipped-target-not-found"; interaction.decisionReason = reason;
+    log(`    ✗  open "${name}": ${reason}`);
+    return false;
+  };
+  if (!sc.approved) return fail("Scenario is not approved.");
+  if (!name.toLowerCase().startsWith(prefix.toLowerCase())) return fail(`Only records named "${prefix}…" (created by this tool) are opened by scenarios.`);
+  // The list may still be loading or filtering after a search: look for the row for a few seconds.
+  let found = { how: "no-list", rows: 0, spots: 0 };
+  for (let k = 0; k < 8 && found.spots === 0; k++) {
+    found = await page.evaluate<{ how: string; rows: number; spots: number }>(`(${ROW_SPOTS_FN})(${JSON.stringify(name)})`).catch(() => found);
+    if (!found.spots) await page.waitForTimeout(750);
+  }
+  if (!found.spots) return fail(`No row containing "${name}" (${found.how}, ${found.rows} row(s) on screen).`);
+  const urlBefore = page.url();
+  let how = "";
+  for (let k = 0; k < found.spots; k++) {
+    const t = page.locator(`[data-adap-row="${k}"]`).first();
+    if (!(await t.isVisible().catch(() => false))) break;
+    await t.click({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+    await settle(page, state.config.busySelectors);
+    how += `${how ? "; " : ""}clicked spot ${k + 1}`;
+    if (page.url().split("#")[0] !== urlBefore.split("#")[0]) break;
+  }
+  if (page.url().split("#")[0] === urlBefore.split("#")[0]) {
+    await page.locator('[data-adap-row="0"]').first().dblclick({ timeout: state.config.actionTimeoutMs }).catch(() => {});
+    await settle(page, state.config.busySelectors);
+    how += ", then double-clicked";
+  }
+  const after = await snapshot(state, page, obsId);
+  const opened = after.pageId !== before.pageId;
+  interaction.decisionReason = `Opened the row containing "${name}": ${how}.`;
+  state.observations.push({
+    id: obsId, kind: "interaction", at: new Date().toISOString(), interactionId: id,
+    before: uiState(before), after: uiState(after), urlChanged: page.url() !== urlBefore, navigatedToPageId: opened ? after.pageId : null,
+    newlyVisibleElementIds: opened ? [] : [...after.visible].filter((x) => !before.visible.has(x)), newlyHiddenElementIds: [], validationMessages: [],
+    outcome: opened ? "expectation-met" : "expectation-failed", outcomeDetail: opened ? `opened ${after.urlTemplate}` : "the row click opened nothing",
+  });
+  log(`    ${opened ? "✓" : "✗"}  open "${name}" → ${opened ? after.urlTemplate : "nothing opened"}`);
+  return opened;
+}
+
 export async function runScenarios(state: RunState, page: PwPage, scenarios: Scenario[], log: Log): Promise<void> {
   // Letters + digits on purpose: a digits-only tag looks like a phone number and gets masked by clean().
   const runTag = Date.now().toString(36); // e.g. "mh8x2k1q"
@@ -589,10 +652,24 @@ export async function runScenarios(state: RunState, page: PwPage, scenarios: Sce
     const prefix = state.config.testDataPrefix;
     let openedOwned = false; // did this scenario open a record named "<prefix>…"?
     for (const [i, step] of sc.steps.entries()) {
+      if (step.action === "open-record") {
+        const name = resolveValue(step.target.name, { runTag, dateFormat });
+        const opened = await openOwnedRecord(state, page, log, sc, i + 1, name);
+        if (opened) { openedOwned = true; continue; }
+        if (i < sc.steps.length - 1) log(`    stopping scenario after step ${i + 1} (record not opened)`);
+        break;
+      }
+      // Optional steps (a confirmation button that may not appear) are skipped when absent, without the
+      // reload act() does for missing targets: a reload would close the dialog the next optional step needs.
+      if (step.optional && !(await page.getByRole(step.target.role as Parameters<PwPage["getByRole"]>[0], { name: step.target.name, exact: step.target.match !== "prefix" })
+        .filter({ visible: true }).count().catch(() => 0))) {
+        log(`    · optional ${step.action} "${step.target.name}": not on screen, skipped`);
+        continue;
+      }
       state.acceptNextDialog = sc.approved && step.acceptDialog;
       const value = step.value != null ? resolveValue(step.value, { runTag, dateFormat }) : undefined;
       const obs = await act(state, page, log, {
-        source: "approved-scenario", scenarioId: sc.id, approved: sc.approved, action: step.action, query: step.target,
+        source: "approved-scenario", scenarioId: sc.id, approved: sc.approved, action: step.action as Exclude<typeof step.action, "open-record">, query: step.target,
         owned: { required: sc.ownedRecordsOnly, opened: openedOwned, prefix },
         ...(value != null ? { value } : {}), ...(step.expect ? { expect: step.expect } : {}),
       }, i + 1);

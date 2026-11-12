@@ -624,3 +624,25 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Not written on purpose:** a story for "Delete As Needed Tickets" (a bulk delete), and for Delete Invoice (discovery did not see which menu opens it). Stories for deletes are low or medium confidence: discovery never clicks Delete, so what the app asks after it is listed as an open question in each story.
 
 **Verification:** typecheck clean, unit 166/166, e2e 20/20. Menu click and row spots checked under tsx against a menu that closes on scroll and a grid that opens only from its second column.
+
+
+---
+
+## 2026-11-12 — Test scenarios that create, edit and delete their own records
+
+**What:** the owner authorized creating, editing and deleting records in the customer sandbox, as long as they are the tool's own (named "Adap Test …"). Payments, invoices and receipts are excluded (they can affect balances and may not be deletable once posted). Scenarios are stored in the app config in the database, approved, with `ownedRecordsOnly`.
+
+**Scenario features added:**
+- **Field label lookup:** a step target matches the accessible name, else the field's visible label. Customer-style dropdowns are all named "Select One" and labelled "Contact Type", "Branch" …
+- **`open-record` step:** opens the list row whose text contains the target name and clicks the same spots as record opening (link, clickable text, cells). Discovery never stores list cells (no record data), so a query on a cell could not work. Refused unless the name starts with the test-data prefix; a successful open counts as "opened an owned record" for the destructive-step rule.
+- **`optional` steps:** skipped when the target is not on screen, without the reload a missing target normally triggers (a reload would close the confirmation dialog the next step needs). Used for confirmation buttons whose label has not been seen yet.
+- **`nth` on targets:** the n-th visible match, for pages with several identical buttons ("New" per list on a company page).
+- The process generator skips element-less steps (an opened row).
+
+**Scenarios (11):** create a test contact together with a new test company (typed into Company); edit the contact; create a test property from the test company's page (the property form's Company is read-only, so it is filled from there); edit the property; open the opportunity form from a template without saving; create, edit and delete a test event; delete the contact (first More menu, then the second); delete the company. All share one run tag, so each run's records are distinguishable.
+
+**Known unknowns, by design learned from the run:** whether typing a new company name offers to create it; five unlabeled required fields on the property form; what each Delete asks; whether a template click creates an opportunity; where a property is deleted (not seen), so a test property may remain and block deleting the test company.
+
+**Alternatives considered:** a "create company" scenario on its own: there is no company form anywhere in the app; companies come from the Company field. Guessing the confirmation label instead of optional steps: a wrong guess stops the scenario with the record half-deleted.
+
+**Verification:** typecheck clean; unit 173/173; e2e 20/20. The sandbox e2e test now opens the test record from its list row, skips a confirmation that does not appear, deletes it, and is refused when opening someone else's record by its row.
