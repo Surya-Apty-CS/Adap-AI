@@ -37,7 +37,7 @@ async function fromDb(): Promise<Record<string, unknown> | null> {
     let cov = null;
     if (run) {
       applyLabels(run.elements, new Map(labels.map((l) => [l.elementId, l.label])));
-      cov = coverage(run, stories.processes, stories.status);
+      cov = coverage(run, stories.processes, stories.status, (await s.appConfigs.get(tenant, appId!))?.ui ?? {});
     }
     return { stories, labels, coverage: cov };
   } finally { await db.close(); }

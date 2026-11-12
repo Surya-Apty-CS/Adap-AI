@@ -80,7 +80,7 @@ export class RunState {
   }
 
   pageFor(rawUrl: string, via: Page["discoveredVia"]): { page: Page; isNew: boolean } {
-    const t = toUrlTemplate(rawUrl, this.config.templateRules);
+    const t = toUrlTemplate(rawUrl, this.config);
     const { queryKeys } = t;
     // Pages on another origin (login page, help site) must not collide with app pages of the same path.
     const template = t.origin === new URL(this.config.baseUrl).origin ? t.template : t.origin + t.template;

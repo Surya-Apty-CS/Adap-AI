@@ -64,7 +64,8 @@ try {
   // --assist: a reviewer works alongside (gap queue during the run, then commands in a browser kept open). Tenant apps only.
   const assistDir = flag("assist") ? (resolved.isDemo ? resolve(outDir, config.appId, "live") : resolve("tenant-data", resolved.tenant!, config.appId, "live")) : null;
   if (assistDir) mkdirSync(assistDir, { recursive: true, mode: 0o700 });
-  const readOnly = opt("assist-read-only", "");
+  // Read-only pages for the assist bridge: the command line wins, else the app's UI profile (stored with the app).
+  const readOnly = opt("assist-read-only", "") || config.ui.readOnlyPathPatterns.join("|");
   const { run, story, report, knowledge, aiError, sessionExpired } = await runPipeline(config, {
     // --wait-login needs a window the user can log in to.
     headed: flag("headed") || flag("wait-login"), ...(flag("wait-login") ? { waitLoginMinutes: Number(opt("wait-login", "10")) || 10 } : {}), ai, log: console.log, scenariosOnly: flag("scenarios-only"), skipScenarios: flag("skip-scenarios"), resumeFrom, digestDir, rescan: flag("rescan"),

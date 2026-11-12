@@ -1,0 +1,134 @@
+/** "Take me to a field": looser matching, page words, record questions, tab-revealed fields, choices. */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { KnowledgePack } from "@adap/shared";
+import { answerQuestion, buildUrl, fieldCandidates, findFieldNavigation, resolvePageNavigation, templateOf } from "../src/index.js";
+
+const demo = KnowledgePack.parse(JSON.parse(readFileSync(new URL("./fixtures/demo-knowledge.json", import.meta.url), "utf8")));
+const O = demo.origin;
+const at = (path: string) => `${O}${path}`;
+
+// A purchasing area shaped like a real app: a receipts list, its "new" form, and an events form that also has a
+// "Location" field. Purchase receipt records themselves were never opened during discovery.
+const page = (template: string, title: string, names: string[] = []) => ({ template, title, purpose: "", names, openers: [], ...(template.includes("{") ? {} : { directPath: template }) });
+const purchasing = KnowledgePack.parse({
+  ...demo,
+  pages: [...demo.pages,
+    page("/app/purchasing/receipts", "Acme Ops | Purchasing", ["Purchase Receipts"]), page("/app/purchasing/receipts/new", "Acme Ops | Purchasing", ["New Purchase Receipt"]),
+    page("/app/invoicing/events/new", "Acme Ops | Log Event"), page("/app/settings/profile", "Acme Ops | Profile")],
+  fields: [...demo.fields,
+    { label: "Inventory Location", role: "combobox", pageTemplates: ["/app/purchasing/receipts/new"] },
+    { label: "Vendor", role: "combobox", pageTemplates: ["/app/purchasing/receipts/new"] },
+    { label: "Location", role: "textbox", pageTemplates: ["/app/invoicing/events/new", "/settings"] },
+    { label: "Location Name", role: "textbox", pageTemplates: ["/app/purchasing/receipts/new"] },
+    { label: "Email me about new opportunities", role: "checkbox", pageTemplates: ["/settings"],
+      revealedBy: [{ page: "/settings", label: "Notifications", role: "tab" }] }],
+});
+
+describe("matching the way people ask", () => {
+  it("uses the page the question names: 'location in purchase receipt' means the receipt's location fields, not the events' Location", () => {
+    const { best, choices } = findFieldNavigation(purchasing, "open location in purchase receipt", at("/settings"));
+    expect(best).toBeNull();
+    expect(choices.map((c) => c.label).sort()).toEqual(["Inventory Location", "Location Name"]);
+    expect(findFieldNavigation(purchasing, "inventory location in purchase receipt", at("/settings")).best).toMatchObject({ label: "Inventory Location", targetTemplate: "/app/purchasing/receipts/new" });
+  });
+
+  it("a page named in the question rules out fields elsewhere, even an exact match on the current page", () => {
+    const { best, choices } = findFieldNavigation(purchasing, "open location in PR-1042", at("/settings"));
+    expect(best).toBeNull();
+    expect(choices.map((c) => c.label).sort()).toEqual(["Inventory Location", "Location Name"]);
+    expect(choices.every((c) => c.record?.name === "PR-1042")).toBe(true); // picking one goes straight to the search
+  });
+
+  it("the list wins over its 'New …' form unless the question is about creating", () => {
+    expect(resolvePageNavigation(purchasing, "take me to purchase receipts", at("/settings"))).toMatchObject({ targetTemplate: "/app/purchasing/receipts" });
+    expect(resolvePageNavigation(purchasing, "new purchase receipt", at("/settings"))).toMatchObject({ targetTemplate: "/app/purchasing/receipts/new" });
+  });
+
+  it("without page words, the exact label wins", () => {
+    expect(findFieldNavigation(purchasing, "where is location", at("/")).best).toMatchObject({ label: "Location", targetTemplate: "/app/invoicing/events/new" });
+    expect(findFieldNavigation(purchasing, "where is location", at("/settings")).best).toMatchObject({ label: "Location", targetTemplate: "/settings" }); // here first
+  });
+
+  it("tolerates typos and plurals", () => {
+    expect(answerQuestion(demo, "where are handover notse", at("/opportunities/101")).navigate).toMatchObject({ label: "Handover Notes" });
+    expect(answerQuestion(demo, "contact types", at("/settings")).navigate).toMatchObject({ label: "Contact Type" });
+  });
+
+  it("a lone partial match is only a suggestion; close candidates come back as choices", () => {
+    const a = answerQuestion(demo, "which date do I fill in?", at("/"));
+    expect(a.navigate).toBeUndefined();
+    expect(a.navigateChoices?.map((n) => n.label)).toContain("Close Date");
+    expect(a.explanation.text).toMatch(/Which one do you mean/);
+  });
+
+  it("opens a page by the words of its address when no link names it", () => {
+    expect(resolvePageNavigation(purchasing, "take me to purchase receipts", at("/settings"))).toMatchObject({ targetTemplate: "/app/purchasing/receipts", pageOnly: true });
+  });
+});
+
+describe("fields on a record: ask which record, or pick from the list", () => {
+  it("a record page without a record in context: record question with the list, in the user's words", () => {
+    const a = answerQuestion(demo, "open handover notes in opportunity", at("/settings"));
+    expect(a.navigate).toMatchObject({ label: "Handover Notes", url: null, fallbackUrl: at("/opportunities"),
+      record: { object: "Opportunity", listUrl: at("/opportunities") } });
+    expect(a.explanation.text).toMatch(/Open the record you want/);
+  });
+
+  it("a field only seen on the New form, asked about an existing record: record question too", () => {
+    const { best } = findFieldNavigation(purchasing, "open inventory location in purchase receipt", at("/settings"));
+    expect(best).toMatchObject({ url: null, record: { object: "Purchase Receipt", listUrl: at("/app/purchasing/receipts") } });
+  });
+
+  it("creating one still opens the New form", () => {
+    const { best } = findFieldNavigation(purchasing, "inventory location for a new purchase receipt", at("/settings"));
+    expect(best).toMatchObject({ url: at("/app/purchasing/receipts/new") });
+    expect(best!.record).toBeUndefined();
+  });
+
+  it("takes a record name or number straight from the question, and understands an abbreviation", () => {
+    expect(findFieldNavigation(purchasing, "inventory location in PR-1042", at("/settings")).best!.record).toMatchObject({ name: "PR-1042", listUrl: at("/app/purchasing/receipts") });
+    expect(answerQuestion(demo, 'handover notes of "Acme renewal"', at("/settings")).navigate!.record).toMatchObject({ name: "Acme renewal" });
+  });
+
+  it("names the record in the user's words: real words stay words, abbreviations stay capitals", () => {
+    expect(answerQuestion(demo, "where is the stage of a deal", at("/settings")).navigate?.record?.object ?? "Opportunity").not.toBe("DEAL");
+    expect(findFieldNavigation(purchasing, "vendor on a pr", at("/settings")).best?.record?.object).toBe("PR");
+  });
+
+  it("on a record already: its page directly, no question", () => {
+    expect(answerQuestion(demo, "open handover notes in opportunity", at("/opportunities/101")).navigate).toMatchObject({ url: at("/opportunities/101/edit") });
+  });
+});
+
+describe("candidates for the AI", () => {
+  it("a page named in the question narrows the list to that page's fields", () => {
+    const labels = fieldCandidates(purchasing, 300, "where do I change when a receipt is expected to arrive").map((c) => c.label);
+    expect(labels).toContain("Inventory Location");
+    expect(labels).not.toContain("Location"); // events/settings field
+    expect(fieldCandidates(purchasing, 300, "").length).toBeGreaterThan(labels.length); // no page words: all fields
+  });
+});
+
+describe("fields behind a tab", () => {
+  it("carries the tab to open first", () => {
+    const a = answerQuestion(purchasing, "where do I turn off emails about new opportunities", at("/"));
+    expect(a.navigate).toMatchObject({ label: "Email me about new opportunities", url: at("/settings"), reveal: { label: "Notifications", role: "tab" } });
+  });
+});
+
+describe("hash routes and page-identifying query keys", () => {
+  const hashPack = KnowledgePack.parse({ ...demo, pages: [page("/#/contacts", "Contacts"), page("/#/contacts/{id}", "Contact")],
+    fields: [{ label: "Nickname", role: "textbox", pageTemplates: ["/#/contacts/{id}"] }] });
+  it("recognises the page and fills the record from the hash", () => {
+    expect(templateOf(hashPack, at("/#/contacts/7"))).toBe("/#/contacts/{id}");
+    expect(buildUrl(hashPack, "/#/contacts/{id}", at("/#/contacts/7"))).toBe(at("/#/contacts/7"));
+  });
+  it("query-routed apps use the pack's rules", () => {
+    const qPack = KnowledgePack.parse({ ...demo, urlRules: { pageQueryKeys: ["module", "action", "record"] },
+      pages: [page("/index.php?action=DetailView&module=Accounts&record={id}", "Account"), page("/index.php?action=EditView&module=Accounts&record={id}", "Edit Account")] });
+    expect(templateOf(qPack, at("/index.php?module=Accounts&action=DetailView&record=42&x=1"))).toBe("/index.php?action=DetailView&module=Accounts&record={id}");
+    expect(buildUrl(qPack, "/index.php?action=EditView&module=Accounts&record={id}", at("/index.php?module=Accounts&action=DetailView&record=42")))
+      .toBe(at("/index.php?action=EditView&module=Accounts&record=42"));
+  });
+});

@@ -3,10 +3,12 @@
  * Runs in every frame; each frame handles the fields it contains. Checks run after DOM changes
  * (debounced) and on input/change, never in a tight loop.
  */
-import { appendText, evaluate, isComplete, LabelIndex, readValue, setBlocked, testValue, type Anchor } from "@adap/dom-engine";
+import { appendText, evaluate, isComplete, LabelIndex, readValue, setBlocked, testValue, walkDeep, type Anchor } from "@adap/dom-engine";
 import type { AppContent, FieldTip, Reminder, ValidationRule } from "@adap/shared";
 import type { ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
+/** "a receipt" / "an opportunity". */
+const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
 let content: AppContent | null = null;
 const balloons = new Map<string, Balloon>();
@@ -152,10 +154,17 @@ export async function startDocGuides(): Promise<void> {
 export async function pointAt(msg: Extract<ToContent, { type: "docs:point" }>): Promise<boolean> {
   let el: Element | null = null;
   if (msg.label && msg.phase !== "missing") {
+    let revealed = false;
     for (let i = 0; i < 50; i++) {
       // Exact only: a prefix match could highlight a different field ("Close Date" vs "Close Date Override").
       el = new LabelIndex(document).find({ label: msg.label, match: "exact", element: msg.element });
+      if (el && !shown(el)) el = null; // inside a closed tab/section: not "found" until it can be seen
       if (el) break;
+      // Not there after a moment, and discovery saw it behind a tab/section: open that first (once).
+      if (!revealed && msg.reveal && i >= 6) {
+        const opener = new LabelIndex(document).find({ label: msg.reveal.label, role: msg.reveal.role, match: "exact", element: msg.reveal.element });
+        if (opener) { revealed = true; (opener as HTMLElement).click(); }
+      }
       await new Promise((r) => setTimeout(r, 300));
     }
   }
@@ -191,4 +200,111 @@ export function handleDocMessage(msg: ToContent): boolean {
     return true;
   }
   return false;
+}
+
+// ------------------------------------------------------------------ records by name
+
+const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const shown = (el: Element) => {
+  const h = el as HTMLElement;
+  if (typeof h.checkVisibility === "function" && !h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+};
+
+/** Visible links (else rows/cells) on this page whose text names the record; exact text first. */
+function recordMatches(name: string): Element[] {
+  const want = words(name);
+  if (want.trim().length < 2) return [];
+  const links: { el: Element; exact: boolean }[] = [];
+  const cells: { el: Element; exact: boolean }[] = [];
+  walkDeep(document, (el) => {
+    if (el.closest("adap-guide")) return;
+    const isLink = (el.localName === "a" && el.hasAttribute("href")) || el.getAttribute("role") === "link";
+    const isCell = /^(td|th)$/.test(el.localName) || /^(gridcell|cell|rowheader|row|listitem)$/.test(el.getAttribute("role") ?? "") || el.localName === "li";
+    if (!isLink && !isCell) return;
+    const text = words(el.textContent ?? "");
+    if (!text.includes(want) || !shown(el)) return;
+    (isLink ? links : cells).push({ el, exact: text.trim() === want.trim() });
+  });
+  const order = (xs: { el: Element; exact: boolean }[]) => [...xs.filter((x) => x.exact), ...xs.filter((x) => !x.exact)].map((x) => x.el);
+  if (links.length) return order(links);
+  // No link: the smallest matching cells (a row contains its cells; prefer the cell itself).
+  return order(cells.filter((c) => !cells.some((o) => o !== c && c.el.contains(o.el))));
+}
+
+/** The list's own search/filter box (not a site-wide search in the header or navigation). */
+function listSearchBox(): HTMLInputElement | null {
+  let best: HTMLInputElement | null = null;
+  walkDeep(document, (el) => {
+    if (best || !(el instanceof HTMLInputElement) || !shown(el) || el.disabled || el.readOnly) return;
+    const hint = `${el.type} ${el.getAttribute("role") ?? ""} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.name} ${el.id}`.toLowerCase();
+    if (!/search|filter|find|lookup/.test(hint)) return;
+    if (el.closest("nav, header, [role=banner], [role=navigation], adap-guide")) return;
+    best = el;
+  });
+  return best;
+}
+
+/** Type into a field the way frameworks notice (native setter + input/change), then press Enter. */
+function typeInto(input: HTMLInputElement, text: string): void {
+  input.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  for (const type of ["keydown", "keypress", "keyup"]) input.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true } as KeyboardEventInit));
+  const form = input.form;
+  if (form && form.getAttribute("role") === "search") { try { form.requestSubmit(); } catch { /* no submit button */ } }
+}
+
+async function waitFor<T>(get: () => T | null, ms: number): Promise<T | null> {
+  for (let t = 0; t < ms; t += 300) { const v = get(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); }
+  return get();
+}
+
+/**
+ * On a list page: find the record the user named and open it. Looks in the visible list first, then uses the
+ * list's search box. One match: open it (the background then highlights the field on the record). Several:
+ * point at the first and let the user choose. None: say so; the user can still open it themselves.
+ */
+export async function findRecord(msg: Extract<ToContent, { type: "docs:find-record" }>): Promise<void> {
+  const say = (el: Element | null, lines: string[], title = `Find ${an(msg.object)}`) =>
+    balloon("point").showInfo(el, { title, lines, buttons: [{ label: "Close", primary: true, onClick: () => hide("point") }] });
+  let hits = await waitFor(() => { const m = recordMatches(msg.name); return m.length ? m : null; }, 4000);
+  if (!hits) {
+    const box = listSearchBox();
+    if (box) {
+      say(box, [`Searching this list for **${msg.name}**…`]);
+      typeInto(box, msg.name);
+      hits = await waitFor(() => { const m = recordMatches(msg.name).filter((e) => !box.contains(e)); return m.length ? m : null; }, 10_000);
+    }
+  }
+  if (!hits) {
+    say(null, [`I couldn't find **${msg.name}** in this list.`, `Open the ${msg.object} you want yourself, and I'll highlight **${msg.label}** there.`]);
+    return;
+  }
+  const exact = hits.filter((e) => words(e.textContent ?? "").trim() === words(msg.name).trim());
+  const pick = exact.length === 1 ? exact[0]! : hits.length === 1 ? hits[0]! : null;
+  if (!pick) {
+    say(hits[0]!, [`${hits.length} ${msg.object}s match **${msg.name}**.`, `Open the one you want, and I'll highlight **${msg.label}** there.`]);
+    return;
+  }
+  say(pick, [`Opening **${msg.name}**…`]);
+  await new Promise((r) => setTimeout(r, 700)); // let the user see which one
+  // A matching cell: open its row's link (the record), else click the row/cell itself (grids with row handlers).
+  const row = pick.closest("tr, [role=row], li") ?? pick;
+  ((pick.matches("a, [role=link]") ? pick : pick.querySelector("a[href], [role=link]") ?? row.querySelector("a[href], [role=link]") ?? pick) as HTMLElement).click();
+}
+
+/** Unsaved input and a request to leave: ask first. "Leave" repeats the request without asking again. */
+export function confirmLeave(msg: Extract<ToContent, { type: "nav:confirm-leave" }>, anchor: Element | null): void {
+  const fields = msg.fields.slice(0, 3).map((f) => `**${f}**`).join(", ");
+  balloon("leave").showInfo(anchor, {
+    title: "Unsaved changes", tone: "warn",
+    lines: [`You changed ${fields || "this page"} and haven't saved.`, "Leave this page anyway? What you typed will be lost."],
+    buttons: [
+      { label: "Stay here", primary: true, onClick: () => hide("leave") },
+      { label: "Leave", onClick: () => { hide("leave"); void chrome.runtime.sendMessage({ type: "nav:confirmed", request: msg.request }).catch(() => {}); } },
+    ],
+  });
 }

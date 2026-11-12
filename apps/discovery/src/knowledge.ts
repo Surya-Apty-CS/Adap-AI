@@ -92,7 +92,7 @@ export function buildContentPack(config: DiscoveryConfig): KnowledgePack {
   return KnowledgePack.parse({
     appId: config.appId, appName: config.appName, origin: new URL(config.baseUrl).origin,
     generatedAt: new Date().toISOString(), runId: "content-only",
-    homeTemplate: toUrlTemplate(new URL(config.knownRoutes[0] ?? "/", config.baseUrl).href).template,
+    homeTemplate: toUrlTemplate(new URL(config.knownRoutes[0] ?? "/", config.baseUrl).href, config).template,
     pages: [], nav: [], processes: [],
     glossary: [...config.catalog.glossary.map((g) => ({ ...g, source: config.catalog.textSource })), ...c.glossary.map((g) => ({ ...g, source: "catalog" as const }))],
     notes: ["Content-only pack: no discovery run yet; anchors are resolved by label on the live page."],
@@ -198,7 +198,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
       const o = it ? obsByInt.get(it.id) : undefined;
       const pageTemplate = tplOf(it?.pageId) ?? tplOf(proc.startPageId)!;
       const navTo = tplOf(o?.navigatedToPageId);
-      const linkTarget = e.href ? toUrlTemplate(e.href).template : undefined;
+      const linkTarget = e.href ? toUrlTemplate(e.href, config).template : undefined;
       const isRecordPick = st.action === "click" && e.role === "link" && !inNav(e) && inRecordList(e) && !!navTo?.includes("{") && !!linkTarget?.includes("{");
       const base = {
         id: `${sid}-${n + 1}`, action: st.action, pageTemplate, ordering: st.ordering, ...(st.group ? { group: st.group } : {}),
@@ -339,20 +339,47 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
   // ------------------------------------------------ field index: every named control, with the pages it was visible on
   const GENERIC = /^(save|cancel|close|ok|new|edit|delete|remove|search|next|back|previous|home|done|submit|create|add|yes|no|more|menu|help|refresh|reset|clear|apply|filter|show menu|toggle.*|show more.*)$/i;
   const fieldRoles = new Set(["textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "spinbutton", "switch", "slider", "button", "tab"]);
-  const fieldMap = new Map<string, { label: string; role: string; pages: Set<string>; element?: ElementRef }>();
+  // Fields hidden on arrival that a click on the same page revealed (a tab, an accordion/section toggle):
+  // element id → the control to click first. Form openers ("New …") don't count: they open a create form.
+  const revealer = new Map<string, { page: string; label: string; role: string; element?: ElementRef }>();
+  for (const i of run.interactions) {
+    const o = obsByInt.get(i.id);
+    const opener = i.targetElementId ? el.get(i.targetElementId) : undefined;
+    if (!o || !opener || i.decision !== "executed" || o.navigatedToPageId || !o.newlyVisibleElementIds?.length) continue;
+    // A tab, or a section/accordion toggle. Not a dropdown or menu button: what those reveal is a popup list
+    // (options, menu items), not a place where fields live.
+    const popupOpener = opener.role === "combobox" || opener.role === "menuitem" || /^(listbox|menu|true|dialog|grid|tree)$/.test(opener.aria["aria-haspopup"] ?? "");
+    const disclosure = opener.role === "tab" || "aria-expanded" in opener.aria || "aria-controls" in opener.aria;
+    if (!disclosure || popupOpener || isFormOpener(opener.accessibleName) || isMenuFormOpener(opener.role, opener.accessibleName)) continue;
+    const page = tplOf(i.pageId);
+    const label = fieldLabel(opener);
+    if (!page || !label) continue;
+    const ref = refOf(opener);
+    for (const id of o.newlyVisibleElementIds) if (!revealer.has(id)) revealer.set(id, { page, label, role: opener.role, ...(ref.selectors.length ? { element: ref } : {}) });
+  }
+  const fieldMap = new Map<string, { label: string; role: string; pages: Set<string>; element?: ElementRef; revealedBy: Map<string, { page: string; label: string; role: string; element?: ElementRef }> }>();
   for (const e of run.elements) {
     const name = fieldLabel(e);
     if (isPlaceholderName(name)) continue; // "Select One" names nothing a user would ask for
     const t = tplOf(e.pageId);
     if (!t?.startsWith("/") || !fieldRoles.has(e.role) || !name || name.length > 60 || GENERIC.test(name) || inNav(e)) continue;
     const key = `${e.role}|${name.toLowerCase()}`;
-    const f = fieldMap.get(key) ?? fieldMap.set(key, { label: name, role: e.role, pages: new Set() }).get(key)!;
+    // Visible on arrival, or revealed by a tab/section click on the same page. A field inside a closed
+    // dialog (no known revealer) can't be highlighted on arrival, so it isn't indexed.
+    const rev = e.state.visible ? undefined : revealer.get(e.id);
+    if (!e.state.visible && (!rev || rev.page !== t)) continue;
+    const f = fieldMap.get(key) ?? fieldMap.set(key, { label: name, role: e.role, pages: new Set(), revealedBy: new Map() }).get(key)!;
     // Label differs from the accessible name: the runtime can't find it by name, so give it the selectors.
-    if (name !== e.accessibleName.trim() && e.state.visible && !f.element && refOf(e).selectors.length) f.element = refOf(e);
-    // Only pages where it was visible: a field inside a closed dialog can't be highlighted on arrival.
-    if (e.state.visible) f.pages.add(t);
+    if (name !== e.accessibleName.trim() && !f.element && refOf(e).selectors.length) f.element = refOf(e);
+    f.pages.add(t);
+    if (rev && !f.revealedBy.has(t)) f.revealedBy.set(t, rev);
   }
-  const fields = [...fieldMap.values()].filter((f) => f.pages.size).map((f) => ({ label: f.label, role: f.role, pageTemplates: [...f.pages].slice(0, 6), ...(f.element ? { element: f.element } : {}) }));
+  const fields = [...fieldMap.values()].filter((f) => f.pages.size).map((f) => {
+    const pageTemplates = [...f.pages].slice(0, 6);
+    // Visible on arrival on a page: no reveal needed there.
+    const revealedBy = [...f.revealedBy.values()].filter((r) => pageTemplates.includes(r.page));
+    return { label: f.label, role: f.role, pageTemplates, ...(f.element ? { element: f.element } : {}), ...(revealedBy.length ? { revealedBy } : {}) };
+  });
 
   return KnowledgePack.parse({
     fields,
@@ -364,7 +391,8 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
     origin,
     generatedAt: new Date().toISOString(),
     runId: run.runId,
-    homeTemplate: toUrlTemplate(new URL(config.knownRoutes[0] ?? "/", config.baseUrl).href).template,
+    ...(config.templateRules.length || config.pageQueryKeys.length ? { urlRules: { templateRules: config.templateRules, pageQueryKeys: config.pageQueryKeys } } : {}),
+    homeTemplate: toUrlTemplate(new URL(config.knownRoutes[0] ?? "/", config.baseUrl).href, config).template,
     pages,
     nav,
     processes,

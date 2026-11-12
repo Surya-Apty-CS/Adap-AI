@@ -63,7 +63,7 @@ async function openTab(path: string): Promise<{ page: Page; tabId: number }> {
   return { page, tabId };
 }
 /** The background's test hook (see background.ts). */
-type Hook = { start(id: number, p: string): Promise<unknown>; session(id: number): Promise<{ status: string; completed: string[] } | null>; ask(id: number, q: string): Promise<Answer>; showMe(id: number, label: string): Promise<boolean>; startToPage(id: number, t: string, l: string): Promise<unknown>; goToField(id: number, n: unknown, question?: string): Promise<void> };
+type Hook = { start(id: number, p: string): Promise<unknown>; session(id: number): Promise<{ status: string; completed: string[] } | null>; ask(id: number, q: string): Promise<Answer>; showMe(id: number, label: string): Promise<boolean>; startToPage(id: number, t: string, l: string): Promise<unknown>; goToField(id: number, n: unknown, question?: string): Promise<void>; goToRecord(id: number, n: unknown, question: string, name?: string): Promise<void> };
 const hook = () => (globalThis as unknown as { __adapTest: Hook }).__adapTest;
 const session = (tabId: number) => sw.evaluate((id: number) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.session(id), tabId);
 const start = (tabId: number, processId: string) =>
@@ -242,7 +242,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     const { page, tabId } = await openTab("/settings");
     await go(tabId, "handover notes");
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Pick a record");
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Pick an Opportunity");
     await page.locator('a[href="/opportunities/101"]').first().click(); // the user picks a record
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
     await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
@@ -269,6 +269,46 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0); // not shown on the wrong page
     await page.goto(`${demo.baseUrl}/accounts/new`); // e.g. after signing in, the user arrives
     await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Contact Type");
+    await page.close();
+  });
+
+  it("record by name: finds it in the list, opens it, then highlights the field on the record", async () => {
+    const { page, tabId } = await openTab("/settings");
+    const a = await sw.evaluate(([id, q]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.ask(id, q), [tabId, "open handover notes in opportunity"] as [number, string]);
+    expect(a.navigate).toMatchObject({ url: null, record: { object: "Opportunity" } });
+    await sw.evaluate(([id, n, q]: [number, unknown, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToRecord(id, n, q, "Acme renewal"),
+      [tabId, a.navigate, "open handover notes in opportunity"] as [number, unknown, string]);
+    await expect.poll(() => page.url(), { timeout: 20_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await page.close();
+  });
+
+  it("a field behind a tab: opens the tab, then highlights it", async () => {
+    const { page, tabId } = await openTab("/opportunities");
+    const a = await go(tabId, "where do I turn off emails about new opportunities");
+    expect(a.navigate).toMatchObject({ label: "Email me about new opportunities", reveal: { label: "Notifications" } });
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/settings`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Email me about new opportunities");
+    expect(await page.getByRole("tab", { name: "Notifications" }).getAttribute("aria-selected")).toBe("true");
+    await page.close();
+  });
+
+  it("unsaved input: asks before leaving; Stay keeps the page, Leave goes", async () => {
+    const { page, tabId } = await openTab("/accounts/new");
+    await page.getByLabel("Account Name").fill("Half-typed account");
+    await go(tabId, "where do I set the display name");
+    const leave = page.locator('[id="adap-doc-leave"] [data-adap-card]');
+    await expect.poll(() => leave.innerText().catch(() => ""), { timeout: 15_000 }).toContain("Unsaved changes");
+    expect(await leave.innerText()).toContain("Account Name");
+    await leave.getByRole("button", { name: "Stay here" }).click();
+    await page.waitForTimeout(800);
+    expect(page.url()).toBe(`${demo.baseUrl}/accounts/new`);
+    expect(await page.getByLabel("Account Name").inputValue()).toBe("Half-typed account");
+    await go(tabId, "where do I set the display name");
+    await expect.poll(() => leave.innerText().catch(() => ""), { timeout: 15_000 }).toContain("Unsaved changes");
+    await leave.getByRole("button", { name: "Leave" }).click();
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/settings`);
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Display name");
     await page.close();
   });
 

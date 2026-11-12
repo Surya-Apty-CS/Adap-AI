@@ -9,7 +9,8 @@ import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: tha
 import type { ToBackground, ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
 import { relabelInstruction } from "./relabel.js";
-import { handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
+import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
+import { startPageState, unsavedFields } from "./page-state.js";
 
 let balloon: Balloon | null = null;
 let cleanup: (() => void) | null = null;
@@ -181,6 +182,12 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
     void pointAt(msg).then((found) => sendResponse({ found }), () => sendResponse({ found: false }));
     return true; // answer asynchronously (the background waits to know whether any frame found the field)
   }
+  else if (msg.type === "docs:find-record") void findRecord(msg);
+  else if (msg.type === "page:dirty?") {
+    const fields = unsavedFields();
+    sendResponse({ dirty: fields.length > 0, fields });
+  }
+  else if (msg.type === "nav:confirm-leave") confirmLeave(msg, null);
   else if (msg.type === "docs:show" || msg.type === "docs:tip") {
     // Only the frame that finds the field answers; the others stay silent.
     if (handleDocMessage(msg)) sendResponse({ found: true });
@@ -189,3 +196,5 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
 
 // Document-sourced guidance (validation rules, field tips) for this app, on every page.
 void startDocGuides();
+// Unsaved input, so navigating away can ask first.
+startPageState();

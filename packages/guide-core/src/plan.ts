@@ -12,7 +12,7 @@ export function templateOf(pack: KnowledgePack, pageUrl: string | undefined): st
   try {
     const u = new URL(pageUrl);
     if (u.origin !== pack.origin) return null;
-    const t = toUrlTemplate(u.href).template;
+    const t = toUrlTemplate(u.href, pack.urlRules ?? []).template; // the app's own URL rules, as discovery used them
     return pack.pages.some((p) => p.template === t) ? t : null;
   } catch {
     return null;

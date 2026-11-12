@@ -1,5 +1,5 @@
 /** Side panel: the chat. Shows the three-part answer and, during a guide, live progress. */
-import type { Answer, AppContent, Checklist } from "@adap/shared";
+import type { Answer, AppContent, Checklist, Navigate } from "@adap/shared";
 import type { FromBackground, GuideSession, ToBackground } from "./messages.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,12 +41,16 @@ function renderAnswer(a: Answer): void {
       ${a.alternatives.map((x) => `<button data-guide="${esc(x.processId)}">Guide me: ${esc(x.title)}</button>`).join("")}
     </div>
     <div class="muted" style="font-size:11px;margin-top:6px">${a.answeredBy === "ai" ? "Explained by AI · steps from observed app behaviour" : "From this app's guide library"}</div>`);
-  if (a.navigate) {
-    // The question named one field: open its page and highlight it right away (no step-by-step guide).
-    const nav = a.navigate;
-    void bg({ type: "nav:go", tabId, navigate: nav, question: a.question });
-    d.querySelector(".chips")?.insertAdjacentHTML("afterbegin", `<button data-nav-again>${nav.url ? `Show ${esc(nav.label)} again` : "Open the list again"}</button>`);
-    d.querySelector<HTMLButtonElement>("[data-nav-again]")?.addEventListener("click", () => void bg({ type: "nav:go", tabId, navigate: nav, question: a.question }));
+  if (a.navigate) startNavigation(d, a.navigate, a.question);
+  if (a.navigateChoices?.length) {
+    // Several fields fit: one button each; the chosen one opens (or asks which record) like a direct answer.
+    const chips = d.querySelector(".chips")!;
+    chips.insertAdjacentHTML("afterbegin", a.navigateChoices.map((n, i) =>
+      `<button data-choice="${i}">${esc(n.label)} <span class="muted">· ${esc(n.record ? n.record.object : n.targetTitle)}</span></button>`).join(""));
+    chips.querySelectorAll<HTMLButtonElement>("[data-choice]").forEach((b) => b.addEventListener("click", () => {
+      chips.querySelectorAll("[data-choice]").forEach((x) => x.remove());
+      startNavigation(d, a.navigateChoices![Number(b.dataset.choice)]!, a.question);
+    }));
   }
   d.querySelectorAll<HTMLButtonElement>("[data-checklist]").forEach((b) => b.addEventListener("click", () => void openChecklist(b.dataset.checklist!)));
   d.querySelectorAll<HTMLButtonElement>("[data-tip]").forEach((b) => b.addEventListener("click", () => void showMe({ type: "docs:tip", tabId, tipId: b.dataset.tip! }, b.textContent ?? "")));
@@ -56,6 +60,36 @@ function renderAnswer(a: Answer): void {
     if (!r?.ok) bubble("a", `<span class="msg">${esc(r?.error ?? "Couldn't start the guide.")}</span>`);
     else renderGuide(r.session ?? null);
   }));
+}
+
+/**
+ * Open the field's page and highlight it (no step-by-step guide). A field on a record the user isn't on:
+ * two ways to say which record: type its name/number (looked up in the list), or pick it from the list.
+ */
+function startNavigation(d: HTMLElement, nav: Navigate, question: string): void {
+  const chips = d.querySelector(".chips")!;
+  const findRecord = (name?: string) => void bg({ type: "nav:record", tabId, navigate: nav, question, ...(name ? { name } : {}) });
+  if (nav.record && !nav.url) {
+    if (nav.record.name) { findRecord(nav.record.name); return; } // the question already said which one
+    const box = document.createElement("div");
+    box.className = "record";
+    box.innerHTML = `
+      <form data-record><input name="record" placeholder="${esc(nav.record.object)} name or number" aria-label="${esc(nav.record.object)} name or number" required autocomplete="off">
+        <button class="primary" type="submit">Find it</button></form>
+      <div class="or">or</div>
+      <button type="button" data-pick>Pick it from ${esc(nav.record.listTitle)}</button>`;
+    chips.before(box);
+    box.querySelector<HTMLFormElement>("[data-record]")!.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = (box.querySelector<HTMLInputElement>("input[name=record]")!.value || "").trim();
+      if (name) findRecord(name);
+    });
+    box.querySelector<HTMLButtonElement>("[data-pick]")!.addEventListener("click", () => findRecord());
+    return;
+  }
+  void bg({ type: "nav:go", tabId, navigate: nav, question });
+  chips.insertAdjacentHTML("afterbegin", `<button data-nav-again>Show ${esc(nav.label)} again</button>`);
+  chips.querySelector<HTMLButtonElement>("[data-nav-again]")?.addEventListener("click", () => void bg({ type: "nav:go", tabId, navigate: nav, question }));
 }
 
 function renderGuide(s: GuideSession | null): void {

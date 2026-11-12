@@ -252,6 +252,11 @@ export const KnowledgePack = z.object({
   generatedAt: z.string(),
   runId: z.string(),
   homeTemplate: z.string(),
+  /** How this app's URLs map to pages (same rules discovery used), so the server and extension agree on page identity. */
+  urlRules: z.object({
+    templateRules: z.array(z.object({ pattern: z.string(), replace: z.string() })).default([]),
+    pageQueryKeys: z.array(z.string()).default([]),
+  }).optional(),
   pages: z.array(KnowledgePage),
   nav: z.array(NavEdge),
   processes: z.array(ProcessGuide),
@@ -268,7 +273,14 @@ export const KnowledgePack = z.object({
    * URL templates). Used to open the right page directly when a question names one field.
    */
   /** element: only when the label isn't the control's accessible name (e.g. "Contact Type" for a "Select One" dropdown). */
-  fields: z.array(z.object({ label: z.string(), role: z.string(), pageTemplates: z.array(z.string()), element: ElementRef.optional() })).default([]),
+  fields: z.array(z.object({
+    label: z.string(), role: z.string(), pageTemplates: z.array(z.string()), element: ElementRef.optional(),
+    /**
+     * Fields hidden on arrival behind a tab or a section that discovery opened: per page, the control to click
+     * first (observed during discovery: the click made this field visible without leaving the page).
+     */
+    revealedBy: z.array(z.object({ page: z.string(), label: z.string(), role: z.string(), element: ElementRef.optional() })).optional(),
+  })).default([]),
   /** Which fields named in the documents were found in the discovered application. */
   coverage: z.array(z.object({ label: z.string(), context: z.string(), found: z.boolean(), pageTemplates: z.array(z.string()) })).default([]),
 });
@@ -307,6 +319,42 @@ export const Workflow = z.object({
 });
 export type Workflow = z.infer<typeof Workflow>;
 
+/** "Take me to X": where a field (or page) is and how to open it. */
+export const Navigate = z.object({
+  label: z.string(),
+  targetTemplate: z.string(),
+  targetTitle: z.string(),
+  url: z.string().nullable(),
+  fallbackUrl: z.string().optional(),
+  note: z.string().optional(),
+  /** How to get there from the user's current page next time ("Settings → Accounts → New Account"). */
+  path: z.array(z.string()),
+  fromTitle: z.string().optional(),
+  alsoOn: z.array(z.string()).default([]),
+  tipId: z.string().optional(),
+  /** The target is a page, not a field: show where the user is, highlight nothing. */
+  pageOnly: z.boolean().optional(),
+  /** First balloon line, when the generic "Here is X" doesn't fit ("To create an invoice, click New."). */
+  message: z.string().optional(),
+  /** Selectors for the field, when its label can't be found by accessible name. */
+  element: ElementRef.optional(),
+  /** The field sits in a tab or section that is closed on arrival: click this first (seen during discovery). */
+  reveal: z.object({ label: z.string(), role: z.string(), element: ElementRef.optional() }).optional(),
+  /**
+   * The field belongs to one record ("Location in a Purchase Receipt") and the user isn't on one: ask which
+   * record (name/number, looked up in the list) or let them pick it from the list; then highlight the field.
+   */
+  record: z.object({
+    /** What the user calls the record, in their words when they gave them ("Purchase Receipt"). */
+    object: z.string(),
+    listUrl: z.string(),
+    listTitle: z.string(),
+    /** A name/number the question already gave ("PR-1042"): look it up straight away. */
+    name: z.string().optional(),
+  }).optional(),
+});
+export type Navigate = z.infer<typeof Navigate>;
+
 export const Answer = z.object({
   question: z.string(),
   appId: z.string().nullable(),
@@ -318,27 +366,11 @@ export const Answer = z.object({
   answeredBy: z.enum(["deterministic", "ai"]),
   /**
    * The question names one known field: open its page directly and highlight it.
-   * url is null when the page belongs to a record the user isn't on: then fallbackUrl (the list) + note.
+   * url is null when the page belongs to a record the user isn't on: then `record` (ask which one) / fallbackUrl (the list).
    */
-  navigate: z.object({
-    label: z.string(),
-    targetTemplate: z.string(),
-    targetTitle: z.string(),
-    url: z.string().nullable(),
-    fallbackUrl: z.string().optional(),
-    note: z.string().optional(),
-    /** How to get there from the user's current page next time ("Settings → Accounts → New Account"). */
-    path: z.array(z.string()),
-    fromTitle: z.string().optional(),
-    alsoOn: z.array(z.string()).default([]),
-    tipId: z.string().optional(),
-    /** The target is a page, not a field: show where the user is, highlight nothing. */
-    pageOnly: z.boolean().optional(),
-    /** First balloon line, when the generic "Here is X" doesn't fit ("To create an invoice, click New."). */
-    message: z.string().optional(),
-    /** Selectors for the field, when its label can't be found by accessible name. */
-    element: ElementRef.optional(),
-  }).optional(),
+  navigate: Navigate.optional(),
+  /** Several fields fit the question about equally well: let the user pick (each one is a ready navigation). */
+  navigateChoices: z.array(Navigate).max(4).optional(),
   /** Document-sourced items that answer the question (checklist, field tip, validation rule). */
   docItems: z.array(z.object({
     kind: z.enum(["checklist", "tip", "rule", "field"]), id: z.string(), title: z.string(), anchorLabel: z.string().optional(),

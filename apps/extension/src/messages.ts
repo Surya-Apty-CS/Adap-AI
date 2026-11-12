@@ -20,9 +20,19 @@ export type ToBackground =
   | { type: "docs:show"; tabId: number; anchorLabel: string }
   | { type: "docs:tip"; tabId: number; tipId: string }
   /** question: asked again after the user picks a record, when the field is on a record page. */
-  | { type: "nav:go"; tabId: number; navigate: NonNullable<Answer["navigate"]>; question?: string };
+  | { type: "nav:go"; tabId: number; navigate: NonNullable<Answer["navigate"]>; question?: string; confirmed?: boolean }
+  /** A field on a record: open the list, find `name` there (or let the user pick), then highlight the field. */
+  | { type: "nav:record"; tabId: number; navigate: NonNullable<Answer["navigate"]>; question: string; name?: string; confirmed?: boolean }
+  /** From the "unsaved changes" balloon: the user chose to leave; repeat the navigation without asking again. */
+  | { type: "nav:confirmed"; request: Extract<ToBackground, { type: "nav:go" | "nav:record" }> };
 
 export type ToContent =
+  /** Look for a record by name/number on this list page (scan, then the list's search box) and open it. */
+  | { type: "docs:find-record"; name: string; object: string; label: string }
+  /** Is there unsaved input on this page? Answer { dirty, fields }. */
+  | { type: "page:dirty?" }
+  /** Unsaved input: ask before leaving; "Leave" sends nav:confirmed with this request. */
+  | { type: "nav:confirm-leave"; fields: string[]; request: Extract<ToBackground, { type: "nav:go" | "nav:record" }> }
   | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string }
   | { type: "guide:hide" }
   | { type: "docs:show"; anchorLabel: string }
@@ -30,6 +40,8 @@ export type ToContent =
   /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */
   | {
     type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] };
+    /** The field is behind a tab/section that is closed on arrival: click this first if the field isn't there. */
+    reveal?: { label: string; role: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] } };
     /** find: look for the field, highlight it if found, answer {found}, stay silent otherwise. missing: no frame found it, show the note (top frame). */
     phase?: "find" | "missing";
   };

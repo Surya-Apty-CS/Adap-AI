@@ -955,3 +955,123 @@ It also showed a flaw to avoid. That player hides the balloon but keeps drawing 
 - "Where do I change <field>" for a field that lives on a record page (Acreage) finds nothing.
 
 **Alternatives considered:** a static HTML export of the stories (rejected: drifts from the database); a separate stories viewer (rejected: one viewer, with the run and what it became, side by side).
+
+
+---
+
+## 2026-11-12 — "Take me there", part 2: wording, records, tabs, hash/query pages, unsaved input, optional AI
+
+**Asked for:**
+- the four improvements from the review;
+- record questions: "open location in Purchase receipt" should offer two options, (a) type the record's name/number or (b) pick it from the list, then highlight the field once the record is open;
+- an opinion on whether an Anthropic key helps.
+
+**Matching (`guide-core/fieldnav.ts`, rewritten):**
+- Each known field is scored against the question:
+  - *label words:* plural/stem, a shared ≥5-letter prefix ("purchase"/"purchasing"), one typo in 5+ letter words (two from 8+), generic synonyms plus the app's glossary aliases. A partial label ("location" for "Inventory Location") counts if at least half its words match.
+  - *page words:* the question's other words matched against the field's page: page names, title (minus words in more than 30% of titles, i.e. the app's name), URL path segments (minus "app/new/edit/details…"), and labels of links into the page. An abbreviation of consecutive page words counts ("PR" = purchasing receipts).
+  - The label must explain at least one question word the page doesn't.
+- If any candidate is on a page the question names, candidates elsewhere are dropped. On the real app this keeps "location in PR-1042" from opening the generic Location field on the current page.
+- One clear winner opens directly. Close candidates (within 1 point, max 4) come back as `navigateChoices`, and the side panel shows one button each. A lone partial match with no page words behind it is only a suggestion ("which date…" → "Close Date?").
+- A long label named in full (3+ words) beats a process matched only by a verb in the same words ("emails about new opportunities").
+- Definition questions ("what is an opportunity?") stay definitions.
+- Page-by-name also matches address words ("purchase receipts" → `/app/purchasing/receipts`). A "New …" form wins a page-name match only for create questions.
+
+**Records (`Navigate.record`):** when the field's page needs a record the user isn't on, the answer asks which record.
+- *When it asks:*
+  - the field is on a `{id}` page that can't be filled from the current URL; or
+  - the field was only seen on a "New …" form, the question names that object and isn't about creating ("location in purchase receipt").
+- *What it carries:* the record kind in the user's words ("Purchase Receipt"; abbreviations stay upper-case), the list page, and a name/number from the question if any (quoted text, "named …", or a token with a digit: "PR-1042").
+- *Side panel:* "<Kind> name or number [Find it]" or "Pick it from <list>"; with a name already in the question, it searches straight away.
+- *Background:* opens the list and arms a 10-minute follow-up.
+- *Content script:* looks for the name among visible links (exact text first), then cells/rows. If it isn't there, it uses the list's own search box (not one in the header or navigation): types with the native setter plus input/change/Enter. One match opens the record (a cell match clicks its row's link); several match → "N match, open the one you want"; none → it says so.
+- *Follow-up after the record opens:* ask again (the record now fills the field's page URL), or, if that record page was never discovered (only its list and New form were), highlight the field by label on the opened page when it looks like a record (under the list's path, or an ID in the URL).
+
+**Tabs/sections (`revealedBy`, `Navigate.reveal`):**
+- *Knowledge builder:* fields hidden on arrival are now indexed when a click on the same page revealed them during discovery (`newlyVisibleElementIds`, no navigation). The revealer must be a tab or a disclosure (`aria-expanded`/`aria-controls`), not a combobox, menu, `aria-haspopup` popup or form opener. Labels go through `fieldLabel()`, so reviewed names apply.
+- *Extension:* `pointAt` waits ~2 s, then clicks the revealer once and keeps waiting. It now only accepts a visible field; before this, a hidden field in a closed tab panel counted as "found" and was pointed at invisibly.
+
+**Hash and query pages (`shared/url-template.ts`):**
+- `toUrlTemplate` keeps hash routes ("/#/contacts/{id}"; only `#/` and `#!/`, plain anchors unchanged).
+- It takes an optional `UrlRules` object: the existing `templateRules` plus a new per-app `pageQueryKeys`, whose values name the page ("index.php?module=Accounts&action=EditView&record={id}").
+- `rawRoute()` gives the raw route in the same shape, and `buildUrl` fills placeholders from it, including query placeholders.
+- The pack carries `urlRules` (only when set), and `templateOf`/`buildUrl` use them. Discovery passes its config.
+- *Pinned:* for apps without hash routes or query keys, templates are unchanged. All 206 URLs in the saved runs gave identical templates before and after, because element IDs and reviewed labels are keyed by them. A unit test pins the outputs.
+- *Extension:* "arrived" keys include the hash route, and it listens to `onReferenceFragmentUpdated`.
+
+**Unsaved input (`extension/page-state.ts`):**
+- *What counts:* trusted input/change events on fields (not passwords; our own scripted typing never counts). A field is unsaved while its value differs from when the user started editing. A save-like button click or a form submit clears the state.
+- *When the user is about to be taken away:* the background asks first, and a warning balloon names the fields with "Stay here" / "Leave". "Leave" repeats the request with `confirmed`.
+
+**Optional AI (`server/ai`, operation `findField`):** used only when the deterministic match is unsettled (choices, or nothing matched and no process or document answer).
+- *The ask:* the question plus a closed, numbered candidate list (label + pages): the choices, or all known fields (max 300). Claude returns an id or null, plus a record name. Unknown ids are ignored.
+- *Building the answer:* `navigationToField` + `answerForNavigation` build the answer exactly as the deterministic path does.
+- *Configuration:* Haiku by default (`ADAP_MODEL_INTENT`), effort low, structured output; refusals and errors fall back to the deterministic answer. Process intent is skipped when field choices exist. It is off until `ANTHROPIC_API_KEY` is set.
+- *Data sent:* the question text and field/page names, never field values.
+
+**Verification:**
+- Unit tests 206/206. New: URL templates (pinned outputs, hash, query keys); fieldnav (page words, typos, partial-only suggestions, choices, record question/name/abbreviation, New-form handling, tab reveal, hash/query packs); the server's AI field step with a stand-in provider (picks among choices, picks from all fields, ignores an unknown id).
+- Extension end-to-end test on the demo CRM: 17/17. New: a record found by name in the list then highlighted on its edit page; a field behind the Notifications tab; unsaved input asks first, Stay keeps the typed value, Leave goes and highlights.
+- Browser harness: record lookup 6/6, covering:
+  - in the list;
+  - via the list's search box, with the header search untouched;
+  - name in a plain cell → opens the row's link;
+  - several matches → asks;
+  - not found → says so.
+  The balloon harness is still 51/51.
+- On the real app's pack, by reading the answers only:
+  - "open location in Purchase receipt" → choice of the receipt's Inventory Location / Location Name;
+  - "…in PR-1042" → the same choice, with PR-1042 kept for the search;
+  - "take me to purchase receipts" → opens the list;
+  - "vendor on a purchase receipt" → record question.
+- Not tried live on the customer app. Nothing committed.
+- Note on e2e timing: two full runs stalled for about 15 minutes (once in the suite setup, once in the iframe test) and then passed when rerun alone. Each setup step timed separately was normal: discovery 49 s, extension build 0.1 s, browser launch 3.4 s. Most likely another test or discovery run was competing for the machine at the time, so don't run e2e suites from two sessions at once.
+
+**Known limits:**
+- A record opened in a new tab, or in a drawer without a URL change, doesn't trigger the follow-up.
+- The record lookup searches the top frame only.
+- Lists that need a filter panel (not a search box) to find a record report "couldn't find".
+- `pageQueryKeys` must be set per app before discovery for query-routed apps (changing it changes templates and so element IDs).
+
+
+---
+
+## 2026-11-12 — AI field step switched on and tuned on live calls
+
+**What:** the user added `ANTHROPIC_API_KEY` to the git-ignored `.env`. Live tests ran the answer server in file mode on a scratch port, against the real app's pack and the demo pack: 13 calls in total over two rounds, about $0.002.
+
+**Problems the live calls showed:**
+- *A weak process match blocked the field step.* "Where is the deal phase field" matched "Create an opportunity" via the alias "deal" (medium confidence), so the field step never ran. Now a "where/open/take me/show me/find/locate/highlight" question tries the field step first: when the matcher offered choices, or found nothing, or matched a process at less than high confidence. Process intent runs only if the field step didn't settle it.
+- *Far-off wording was refused.* The first instruction told Claude to return null "if genuinely unclear", and it did so for "when a receipt is expected to arrive". The instruction now gives examples of distant wording and keeps null for "nothing plausible / two equally good".
+- *Similar fields elsewhere won.* With all 260 fields offered, Claude picked a "Due Date" on the current page over the receipt's "Est. Delivery Date". `fieldCandidates(pack, max, question)` now applies the matcher's named-page rule first: if the question's words name pages, only fields on the best-matching pages are offered (about 700 tokens instead of 9,000 per call).
+- *A record kind came out in capitals.* "DEAL" was treated as an abbreviation. Abbreviations are now ≤4 letters and typed in capitals or without vowels after the first letter ("PR", "po", "GRN").
+
+**Live results:**
+- "open location in Purchase receipt" → Inventory Location (or the two choices when the model doesn't pick).
+- "…in PR-1042" → Inventory Location, searching for PR-1042.
+- "…when a receipt is expected to arrive" → Est. Delivery Date, asking which receipt.
+- "supplier on a purchase receipt" → Vendor (deterministic, no call).
+- "which date do I fill in?" → Close Date.
+- "where is the deal phase field" → Stage.
+- "how do I create an opportunity" → the create guide.
+Calls take 1.2 to 3 s; one round of six calls cost $0.0009.
+
+**Verification:** unit tests 209/209, including new tests for the weak-process case and the narrowed candidates. Nothing committed.
+
+
+---
+
+## 2026-11-12 — Application-neutral code: per-app UI profile in the database
+
+**Why:** the owner asked whether the tool's code was becoming specific to the customer sandbox. An audit of all tool code (93 source files) found no paths, business terms or tenant names, but six behaviours tuned to that app: clicking a component library's menu-item content (`.p-menuitem-content`), skipping its "dropdown trigger" buttons, coverage's list detection (worked only because the app's search boxes read "Search..."), coverage's "press" exclusion (its sort chips say "Press DELETE to remove"), the assist bridge's read-only paths (kept only on a command line), and fixed status-badge words for row opening.
+
+**What:** `DiscoveryConfig.ui` (`UiProfile`, stored with each app in `app_configs`): `menuItemClickSelectors`, `skipControlNames`, `rowStatusWords`, `listPageMarkers`, `notRecordDeleteWords`, `readOnlyPathPatterns`. Code keeps the generic rules and adds the profile's values; nothing app-specific remains in code.
+- Menu items: the profile's selectors first, then a link or button, else the item itself.
+- Coverage: a list page has a visible Filter control or a visible search box (a text field, not a header's Search button), plus the profile's markers. Coverage reads the profile in `pnpm stories coverage` and the viewer.
+- Assist read-only pages: `--assist-read-only` wins, else the profile's patterns. The customer sandbox's patterns now exclude Log Event, which the earlier command-line pattern wrongly covered.
+- A guard test (`apps/discovery/test/no-app-specifics.test.ts`) fails when library- or app-specific names appear in tool code outside comments; it catches the old code.
+- The customer sandbox's values were moved into its tenant's config in the database.
+
+**Verification:** the customer sandbox's coverage is identical before and after (105 cells: 47 approved, 5 without story, 53 not reached); a menu whose click handler sits on an inner element is clicked with the profile selector, and only the item itself without it; typecheck clean; unit 210/210; discovery e2e 10/10.
+
+**Alternatives considered:** a built-in library of "known component libraries" in code (rejected: still guesses per app, and grows with every customer); auto-detecting the library from the DOM (possible later, writing its guesses into the profile for review).

@@ -6,7 +6,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import type { AiProvider, IntentInput, IntentOutput, Usage } from "./provider.js";
+import type { AiProvider, FindFieldInput, FindFieldOutput, IntentInput, IntentOutput, Usage } from "./provider.js";
 
 const IntentSchema = z.object({
   processId: z.string().nullable(),
@@ -18,6 +18,22 @@ const INTENT_SYSTEM = `You are the help assistant inside a business web applicat
 Given the user's question, the app's process catalog and glossary, choose the ONE process the user wants to perform (by id), or null if none fits.
 Write a short explanation (2-4 sentences) that answers the conceptual part of the question in plain language, using the glossary and process descriptions first.
 Do not write step-by-step instructions; the app adds those. Never invent process ids.`;
+
+const FindFieldSchema = z.object({
+  id: z.string().nullable(),
+  recordName: z.string().nullable(),
+  confidence: z.enum(["high", "medium", "low"]),
+});
+
+const FIND_FIELD_SYSTEM = `You help people find a field or control in a business web application.
+You get the user's request and a numbered list of the application's fields, each with the screens it appears on.
+Choose the ONE field that best matches what the user wants to see or change, by its id.
+The user's words often differ from the label: "when it is expected to arrive" can be an "Est. Delivery Date" field, "deal phase" a "Stage" field.
+Use the screen names: "location in purchase receipt" means a location field on the purchase receipt screens.
+Understand synonyms, abbreviations (PR = purchase receipt) and typos.
+Return null only when no field plausibly fits, or when two fields fit equally well and nothing in the request tells them apart.
+If the user names a specific record (a number like PR-1042, or a name in quotes), return it as recordName; otherwise null.
+Never invent ids.`;
 
 export class AnthropicProvider implements AiProvider {
   readonly name = "anthropic";
@@ -45,6 +61,22 @@ export class AnthropicProvider implements AiProvider {
     if (msg.stop_reason === "refusal" || !msg.parsed_output) return { result: null, usage };
     const out = msg.parsed_output;
     if (out.processId && !pack.processes.some((p) => p.id === out.processId)) out.processId = null; // never trust unknown ids
+    return { result: out, usage };
+  }
+
+  async findField(input: FindFieldInput): Promise<{ result: FindFieldOutput | null; usage: Usage }> {
+    const list = input.candidates.map((c) => `${c.id}. ${c.label} — ${c.where}`).join("\n");
+    const msg = await this.client.messages.parse({
+      model: this.models.intent,
+      max_tokens: 1024,
+      system: FIND_FIELD_SYSTEM,
+      output_config: { effort: "low", format: zodOutputFormat(FindFieldSchema) },
+      messages: [{ role: "user", content: `Fields:\n${list}\n\nCurrent screen: ${input.currentPage ?? "unknown"}\nRequest: ${input.question}` }],
+    });
+    const usage: Usage = { model: this.models.intent, inputTokens: msg.usage.input_tokens, outputTokens: msg.usage.output_tokens };
+    if (msg.stop_reason === "refusal" || !msg.parsed_output) return { result: null, usage };
+    const out = msg.parsed_output;
+    if (out.id && !input.candidates.some((c) => c.id === out.id)) out.id = null; // never trust unknown ids
     return { result: out, usage };
   }
 }

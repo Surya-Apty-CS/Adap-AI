@@ -2,11 +2,13 @@
  * The three-part answer: explanation, written steps from the current page, and an action
  * (Guide me for processes; Open checklist / Show me for document-sourced content). No AI.
  */
-import type { Answer, KnowledgePack } from "@adap/shared";
+import type { Answer, KnowledgePack, Navigate } from "@adap/shared";
 import { matchDocs, type DocHit } from "./docs.js";
 import { matchIntent } from "./intent.js";
-import { resolveFieldNavigation, resolvePageNavigation } from "./fieldnav.js";
+import { findFieldNavigation, resolvePageNavigation } from "./fieldnav.js";
 import { planWorkflow, templateOf } from "./plan.js";
+/** "a receipt" / "an opportunity". */
+const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
 export function writtenSteps(pack: KnowledgePack, processId: string, pageUrl?: string): string[] {
   const wf = planWorkflow(pack, processId, pageUrl);
@@ -75,33 +77,29 @@ export function answerQuestion(pack: KnowledgePack, question: string, pageUrl?: 
 
   // Order: a process the user wants to perform (verb + object) → a checklist → a single named field
   // (open its page directly and highlight it) → other document content → definitions.
-  const processWanted = intent.kind === "process" && intent.best?.verbHit && (!docs[0] || docs[0].kind === "field" || intent.best.score >= docs[0].score);
+  // A field named in full by a long label beats a process found only through a verb in the same words.
+  const strongField = findFieldNavigation(pack, question, pageUrl).strong;
+  const processWanted = !strongField && intent.kind === "process" && intent.best?.verbHit && (!docs[0] || docs[0].kind === "field" || intent.best.score >= docs[0].score);
   const checklistWanted = docs[0]?.kind === "checklist";
-  if (!processWanted && !checklistWanted) {
+  // "What is an opportunity?" asks for a meaning, not a place: no jump (unless it also says where/open/take me).
+  const definitionOnly = intent.kind === "define" && !/\b(where|open|take|go to|show|find|highlight)\b/i.test(question);
+  if (!processWanted && !checklistWanted && !definitionOnly) {
     // "new invoice" with no guide for it: open the page and point at its New button, before
     // trying single fields (a field named "Invoice" is not what a create question wants).
     const pageNav = resolvePageNavigation(pack, question, pageUrl);
-    const nav = (pageNav?.message ? pageNav : null) ?? resolveFieldNavigation(pack, question, pageUrl) ?? pageNav;
-    if (nav) {
-      const related = docs.filter((d) => d.kind !== "field").slice(0, 2).map(docItem(pack, here));
-      const tip = nav.tipId ? pack.tips.find((t) => t.id === nav.tipId) : undefined;
+    const fieldNav = pageNav?.message ? null : findFieldNavigation(pack, question, pageUrl);
+    const nav = (pageNav?.message ? pageNav : null) ?? fieldNav?.best ?? (fieldNav?.choices.length ? null : pageNav);
+    // Several fields fit about equally: offer them (each opens its page), no guessing.
+    if (!nav && fieldNav?.choices.length) {
+      const where = (n: (typeof fieldNav.choices)[number]) => `**${n.label}** (${n.record ? an(n.record.object) : n.targetTitle})`;
       return {
-        question, appId: pack.appId, matched: null, canGuide: false, alternatives, answeredBy: "deterministic", docItems: related, navigate: nav,
-        explanation: {
-          text: nav.message && nav.url ? `${nav.url === pageUrl ? "" : `Opening **${nav.targetTitle}**. `}${nav.message}`
-            : nav.pageOnly && nav.url ? (nav.url === pageUrl ? `You're already on **${nav.targetTitle}**.` : `Opening **${nav.targetTitle}**.`)
-            : nav.url
-            ? (nav.url === pageUrl ? `**${nav.label}** is on this page: it's highlighted.` : `Opening **${nav.targetTitle}** and highlighting **${nav.label}**.`)
-            : nav.note!,
-          source: "process",
-        },
-        steps: [
-          ...(nav.path.length ? [`Path${nav.fromTitle ? ` from ${nav.fromTitle}` : ""}: ${nav.path.join(" → ")}`] : []),
-          ...(nav.alsoOn.length ? [`Also on: ${nav.alsoOn.join(", ")}.`] : []),
-          ...(tip ? tip.lines.slice(0, 1) : []),
-        ],
+        question, appId: pack.appId, matched: null, canGuide: false, alternatives, answeredBy: "deterministic", docItems: [],
+        navigateChoices: fieldNav.choices,
+        explanation: { text: `Which one do you mean: ${fieldNav.choices.map(where).join(", ")}?`, source: "process" },
+        steps: [],
       };
     }
+    if (nav) return answerForNavigation(pack, question, pageUrl, nav, { alternatives, docItems: docs.filter((d) => d.kind !== "field").slice(0, 2).map(docItem(pack, here)) });
   }
 
   // Document content wins when it matches at least as strongly as a process.
@@ -140,5 +138,28 @@ export function answerQuestion(pack: KnowledgePack, question: string, pageUrl?: 
     explanation: { text: `I couldn't match that to a guide for ${pack.appName} yet.`, source: "none" },
     steps: offer.length ? [`I can help with: ${offer.join(", ")}.`] : [],
     canGuide: false, alternatives: pack.processes.map((p) => ({ processId: p.id, title: p.title })), answeredBy: "deterministic", docItems: [],
+  };
+}
+
+/** The answer for "open this field/page": what happens now, the path for next time, where else it is. */
+export function answerForNavigation(pack: KnowledgePack, question: string, pageUrl: string | undefined, nav: Navigate,
+  extra: { alternatives?: Answer["alternatives"]; docItems?: Answer["docItems"] } = {}): Answer {
+  const tip = nav.tipId ? pack.tips.find((t) => t.id === nav.tipId) : undefined;
+  return {
+    question, appId: pack.appId, matched: null, canGuide: false, alternatives: extra.alternatives ?? [], answeredBy: "deterministic", docItems: extra.docItems ?? [], navigate: nav,
+    explanation: {
+      text: nav.message && nav.url ? `${nav.url === pageUrl ? "" : `Opening **${nav.targetTitle}**. `}${nav.message}`
+        : nav.pageOnly && nav.url ? (nav.url === pageUrl ? `You're already on **${nav.targetTitle}**.` : `Opening **${nav.targetTitle}**.`)
+        : nav.url
+        ? (nav.url === pageUrl ? `**${nav.label}** is on this page: it's highlighted.` : `Opening **${nav.targetTitle}** and highlighting **${nav.label}**.`)
+        : nav.record?.name ? `Looking for **${nav.record.name}** in ${nav.record.listTitle}, then highlighting **${nav.label}**.`
+        : nav.note!,
+      source: "process",
+    },
+    steps: [
+      ...(nav.path.length ? [`Path${nav.fromTitle ? ` from ${nav.fromTitle}` : ""}: ${nav.path.join(" → ")}`] : []),
+      ...(nav.alsoOn.length ? [`Also on: ${nav.alsoOn.join(", ")}.`] : []),
+      ...(tip ? tip.lines.slice(0, 1) : []),
+    ],
   };
 }

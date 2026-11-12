@@ -22,7 +22,21 @@ const OP_WORDS: Record<Op, RegExp> = {
 };
 export const opsOfStory = (s: ProcessStory): Op[] => OPS.filter((op) => [...s.verbs, s.title].some((w) => OP_WORDS[op].test(w)));
 
-export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Record<string, string>): SectionRow[] {
+/** The coverage parts of an app's UI profile (app config `ui`): extra list markers, extra non-record delete words. */
+export interface CoverageUi { listPageMarkers?: string[]; notRecordDeleteWords?: string[] }
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Record<string, string>, ui: CoverageUi = {}): SectionRow[] {
+  // A list page has a Filter control or a search box (a text field, not a header's Search button), or one of
+  // the app's own list markers (UI profile).
+  const own = new Set((ui.listPageMarkers ?? []).map((m) => m.trim().toLowerCase()));
+  const isListMarker = (e: UIElement) => {
+    const n = e.accessibleName.trim();
+    if (!e.state.visible) return false; // tools of a hidden panel or menu don't make a page a list
+    return /^filters?$/i.test(n) || (["textbox", "searchbox"].includes(e.role) && /^search(\.{3}|…)?$/i.test(n)) || own.has(n.toLowerCase());
+  };
+  // Destructive names that don't delete the record itself (generic, plus the app's own: sort chips etc.).
+  const notRecordDelete = new RegExp(`list|tag|filter|sort|log ?out|sign ?out${(ui.notRecordDeleteWords ?? []).map((w) => `|${esc(w.trim())}`).join("")}`, "i");
   const el = new Map(run.elements.map((e) => [e.id, e]));
   const pageById = new Map(run.pages.map((p) => [p.id, p]));
   const obs = new Map(run.observations.filter((o): o is InteractionObservation => o.kind === "interaction").map((o) => [o.interactionId, o]));
@@ -37,7 +51,7 @@ export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Rec
   };
   // A section = a list page: has search / filter tools or a record list, not a form, not a record page.
   const lists = run.pages.filter((p) => p.urlTemplate.startsWith("/") && !p.urlTemplate.includes("{") && !/\/(new|edit|create)$/.test(p.urlTemplate)
-    && visibleOn(p.id).some((e) => /^(filter|search\.\.\.)$/i.test(e.accessibleName.trim())));
+    && visibleOn(p.id).some(isListMarker));
   const storyFor = (template: string | null, op: Op) => stories
     .filter((s) => (s.startPage === template || (s.startPage === "*" && op === "find") || (template && s.steps.some((st) => st.page === template))) && opsOfStory(s).includes(op))
     .map((s) => ({ id: s.id, status: status[`process:${s.id}`] ?? "draft" }));
@@ -59,7 +73,7 @@ export function coverage(run: DiscoveryRun, stories: ProcessStory[], status: Rec
     const edit = recEls.find((e) => isEditOpener(e.role, e.accessibleName));
     // Deleting the record itself: not sort chips ("Press DELETE to remove"), field removals, tags or saved lists.
     const del = [...recEls, ...els].find((e: UIElement) => classifyRisk(e) === "destructive" && /^(delete|archive|deactivate)\b/i.test(e.accessibleName.trim())
-      && !/press|list|tag|filter|sort|log ?out|sign ?out/i.test(e.accessibleName));
+      && !notRecordDelete.test(e.accessibleName));
     const tools = ["Filter", "Sort", "Group", "Display"].filter((t) => els.some((e) => e.accessibleName.trim() === t));
     const cell = (seen: boolean, detail: string, op: Op, template = p.urlTemplate): Cell => ({ seen, detail, stories: storyFor(template, op) });
     return {

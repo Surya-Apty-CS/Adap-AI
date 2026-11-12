@@ -51,7 +51,7 @@ export async function discoverPages(state: RunState, page: PwPage, log: (s: stri
     if (state.sessionExpired) { log(`  ✗ session expired: stopping discovery and saving what was collected (${state.pages.size} pages). Log in again to continue.`); break; }
     if (visited.has(url)) continue;
     visited.add(url);
-    const { template } = toUrlTemplate(url, cfg.templateRules);
+    const { template } = toUrlTemplate(url, cfg);
     const count = examplesPerTemplate.get(template) ?? 0;
     const knownTemplates = new Set([...state.pages.values()].map((p) => p.urlTemplate));
     if (count >= cfg.maxExamplesPerTemplate) continue;
@@ -81,7 +81,7 @@ export async function discoverPages(state: RunState, page: PwPage, log: (s: stri
     const { page: pg } = state.pageFor(page.url(), via);
     // Redirect (requested template ≠ landed template on the same origin): remember it as an alias,
     // so links pointing at the requested URL resolve to the page they actually open.
-    const landed = toUrlTemplate(page.url(), cfg.templateRules);
+    const landed = toUrlTemplate(page.url(), cfg);
     if (landed.template !== template && landed.origin === base.origin && !pg.aliases.includes(template)) pg.aliases.push(template);
     const scans = await scanAllFrames(page, scanOptionsOf(cfg));
     const obsId = state.newObservationId();
@@ -116,7 +116,7 @@ export async function discoverPages(state: RunState, page: PwPage, log: (s: stri
       if (!href || el.framePath.length) continue; // links inside iframes are not crawled in M1
       const target = new URL(href);
       if (target.protocol !== "http:" && target.protocol !== "https:") continue; // javascript:, mailto:, …
-      const t = toUrlTemplate(href, cfg.templateRules).template;
+      const t = toUrlTemplate(href, cfg).template;
       const sameOrigin = target.origin === base.origin;
       if (!pg.outgoingLinks.some((l) => l.viaElementId === id)) {
         pg.outgoingLinks.push({

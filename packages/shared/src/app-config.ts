@@ -90,6 +90,27 @@ export const ContentBundle = z.object({
 });
 export type ContentBundle = z.input<typeof ContentBundle>;
 
+/**
+ * How one application's UI behaves where it differs from the generic rules built into discovery.
+ * Generic behaviour lives in code; anything learned from a particular application (its component library,
+ * its wording) lives here, per app, in the database. Every field is optional and adds to the built-in rules.
+ */
+export const UiProfile = z.object({
+  /** CSS selectors, inside a menu item, of the part that handles the click (a component library's item content). Tried before the generic link/button. */
+  menuItemClickSelectors: z.array(z.string()).default([]),
+  /** Accessible names of controls never probed: a widget's own parts that duplicate another control (a dropdown's separate arrow button). */
+  skipControlNames: z.array(z.string()).default([]),
+  /** Cell texts that are statuses, not a record's name: clicked last when opening a record from a list (added to the generic ones). */
+  rowStatusWords: z.array(z.string()).default([]),
+  /** Coverage: names of controls that mark a page as a list (a section). Added to the generic Filter / Search. */
+  listPageMarkers: z.array(z.string()).default([]),
+  /** Coverage: words in destructive control names that don't delete a record (sort chips, saved lists). Added to the generic ones. */
+  notRecordDeleteWords: z.array(z.string()).default([]),
+  /** Assist bridge: path patterns (regular expressions) where the reviewer may only click, never fill, save or delete. */
+  readOnlyPathPatterns: z.array(z.string()).default([]),
+});
+export type UiProfile = z.infer<typeof UiProfile>;
+
 export const DiscoveryConfig = z.object({
   appId: z.string().regex(/^app_[a-z0-9-]+$/),
   appName: z.string(),
@@ -103,6 +124,11 @@ export const DiscoveryConfig = z.object({
   denyUrlPatterns: z.array(z.string()).default(["logout", "signout", "delete", "remove"]),
   /** Extra URL template rules: regex source → replacement, applied to the pathname. */
   templateRules: z.array(z.object({ pattern: z.string(), replace: z.string() })).default([]),
+  /**
+   * Query keys whose values name the page, for apps that route by query ("index.php?module=Accounts&action=EditView").
+   * Empty (the default) keeps page identity path-only. Changing it changes page templates, so element IDs too.
+   */
+  pageQueryKeys: z.array(z.string()).default([]),
   maxPages: z.number().int().default(20),
   maxExamplesPerTemplate: z.number().int().default(2),
   maxSafeProbesPerPage: z.number().int().default(6),
@@ -146,6 +172,8 @@ export const DiscoveryConfig = z.object({
   /** Endpoint that resets demo data (controlled environment only). */
   resetEndpoint: z.string().optional(),
   scenarios: z.array(Scenario).default([]),
+  /** Application-specific UI behaviour (see UiProfile). */
+  ui: UiProfile.default({ menuItemClickSelectors: [], skipControlNames: [], rowStatusWords: [], listPageMarkers: [], notRecordDeleteWords: [], readOnlyPathPatterns: [] }),
   catalog: Catalog.default({ textSource: "draft", processes: {}, glossary: [], pagePurposes: {} }),
   content: ContentBundle.default({ sources: [], checklists: [], tips: [], rules: [], glossary: [] }),
 });

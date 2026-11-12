@@ -14,7 +14,7 @@ import http from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { answerQuestion, planToPage, planWorkflow, templateOf, writtenSteps } from "@adap/guide-core";
+import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, templateOf, writtenSteps } from "@adap/guide-core";
 import { connect, migrate, Store, type Db } from "@adap/persistence";
 import type { Answer, AppContent } from "@adap/shared";
 import { AnthropicProvider } from "./ai/anthropic.js";
@@ -22,6 +22,8 @@ import { withUsageLogging, type AiProvider } from "./ai/provider.js";
 import { costUsd, loadConfig } from "./config.js";
 import { DbKnowledgeSource, FileKnowledgeSource, packFor, type KnowledgeSource } from "./knowledge-source.js";
 import { ApiKeyAuth, LocalDevAuth, RateLimiter, type AuthProvider, type Principal } from "./security/auth.js";
+/** "a receipt" / "an opportunity". */
+const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
 export interface AnswerServer { url: string; close(): Promise<void> }
 
@@ -119,11 +121,38 @@ export async function startAnswerServer(opts: {
         }
         const { pack } = hit;
         let answer = answerQuestion(pack, question, pageUrl);
-        // AI only refines process answers; document-sourced answers (checklists, tips, rules) stay as written.
-        const tenantAi = answer.navigate || (answer.docItems.length && !answer.matched) ? null : aiFor(principal.tenantId);
-        if (tenantAi) {
+        const tenantAi = aiFor(principal.tenantId);
+        const page = pack.pages.find((p) => p.template === templateOf(pack, pageUrl));
+        // "Take me to …" the matcher couldn't settle (several close fields, or nothing): the AI picks from the
+        // app's own fields (a closed list), and the navigation is then built exactly as for a deterministic match.
+        const tryField = async (): Promise<boolean> => {
+          if (!tenantAi?.findField) return false;
           try {
-            const page = pack.pages.find((p) => p.template === templateOf(pack, pageUrl));
+            const choices = answer.navigateChoices ?? [];
+            const pool = choices.length ? choices.map((n) => ({ label: n.label, where: n.record ? an(n.record.object) : n.targetTitle })) : fieldCandidates(pack, 300, question);
+            const { result } = await tenantAi.findField({ question, ...(page ? { currentPage: page.title } : {}), candidates: pool.map((c, i) => ({ id: String(i + 1), ...c })) });
+            const i = result?.id ? Number(result.id) - 1 : -1;
+            const nav = i >= 0 ? (choices[i] ?? navigationToField(pack, pool[i]!.label, question, pageUrl)) : null;
+            if (!nav) return false;
+            if (result?.recordName && nav.record && !nav.record.name) nav.record.name = result.recordName;
+            answer = { ...answerForNavigation(pack, question, pageUrl, nav), answeredBy: "ai" };
+            return true;
+          } catch (e) {
+            console.warn(`AI field lookup failed, using deterministic answer: ${(e as Error).message}`);
+            return false;
+          }
+        };
+        const nothingFound = () => !answer.navigate && !answer.matched && !answer.docItems.length;
+        // Field first: the matcher offered choices, or a "where is / open / take me to / show me" question found nothing.
+        const wherePhrased = /\b(where|open|take me|show me|go to|find|locate|highlight)\b/i.test(question);
+        // A guide matched only weakly ("deal" → "Create an opportunity") doesn't stop a "where is" question finding the field.
+        const weakProcess = !!answer.matched && answer.matched.confidence !== "high";
+        const fieldFirst = !!answer.navigateChoices?.length || (wherePhrased && !answer.navigate && !answer.docItems.length && (!answer.matched || weakProcess));
+        const settled = fieldFirst ? await tryField() : false;
+        // Process intent: AI only refines process answers; document-sourced answers (checklists, tips, rules) and
+        // navigation answers stay as written.
+        if (tenantAi && !settled && !answer.navigate && !answer.navigateChoices?.length && !(answer.docItems.length && !answer.matched)) {
+          try {
             const { result: pick } = await tenantAi.intent({ pack, question, ...(page ? { pageTitle: page.title } : {}) });
             if (pick) {
               const proc = pick.processId ? pack.processes.find((p) => p.id === pick.processId) : undefined;
@@ -141,6 +170,8 @@ export async function startAnswerServer(opts: {
           } catch (e) {
             console.warn(`AI answer failed, using deterministic answer: ${(e as Error).message}`);
           }
+          // Not a process after all: maybe a field ("the deal's phase").
+          if (!fieldFirst && nothingFound()) await tryField();
         }
         // Sensitive-data minimisation: audit what was matched, not the question text.
         await audit(principal, "ask", pack.appId, { matched: answer.matched?.processId ?? answer.docItems[0]?.id ?? null, answeredBy: answer.answeredBy });

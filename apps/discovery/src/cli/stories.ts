@@ -69,8 +69,8 @@ try {
   } else if (cmd === "coverage") {
     const run = loadLatestRun(outDir, appId);
     if (!run) throw new Error(`No run for ${appId} in ${outDir}. Run discovery first.`);
-    const stored = await withStore((s) => s.stories.get(tenant, appId, false));
-    const rows = coverage(run, stored.processes, stored.status);
+    const { stored, ui } = await withStore(async (s) => ({ stored: await s.stories.get(tenant, appId, false), ui: (await s.appConfigs.get(tenant, appId))?.ui }));
+    const rows = coverage(run, stored.processes, stored.status, ui ?? {});
     const details = rows.map((r) => [`### ${r.name} (${r.template})`, ...OPS.map((op) => {
       const c = r.cells[op];
       return `- ${op}: ${c.detail}${c.stories.length ? ` · stories: ${c.stories.map((x) => `${x.id} (${x.status})`).join(", ")}` : ""}`;
