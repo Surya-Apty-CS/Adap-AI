@@ -27,6 +27,12 @@ if (args.includes("--content-only")) {
     runId: app.runId, application: { id: app.id, name: app.name, baseUrl: app.baseUrl, environment: app.environment, discoveredAt: app.discoveredAt, pageIds: app.pageIds },
     pages: J(dir, "pages"), elements: J(dir, "elements"), selectors: J(dir, "selectors"), interactions: J(dir, "interactions"), observations: J(dir, "observations"),
   });
+  // Reviewed labels (database) apply to rebuilds too, so a rebuild never drops them.
+  if (!resolved.isDemo && resolved.tenant) {
+    const { applyLabels, loadLabels } = await import("../labels.js");
+    const n = applyLabels(run.elements, await loadLabels(resolved.tenant, config.appId));
+    if (n) console.log(`${n} reviewed label(s) applied`);
+  }
   k = buildKnowledge(run, ApplicationStory.parse(J(dir, "story")), config);
 }
 mkdirSync(dir, { recursive: true });

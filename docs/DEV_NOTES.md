@@ -872,3 +872,23 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 **Alternatives considered:** storing credentials and logging in automatically (rejected: no passwords in the tool); asking the customer to lengthen the sandbox session (still worth asking, it would make runs unattended); restarting with --resume after every logout (works, but each restart costs the session's first minutes and loses the bridge).
 
 **Verification:** a local app that logs out after a few page loads, with a login page that logs in again after 3 s (standing in for the user): the crawl paused, resumed, and reached all 4 pages (it stopped at 2 before). Typecheck clean; unit 176/176; e2e 24/24.
+
+
+---
+
+## 2026-11-12 — First bridge session on the customer sandbox: totals rows, forms reached, field names
+
+**Run:** resumed with `--wait-login` and `--assist`; 40 pages (was 37), 9,283 elements (was 7,740), knowledge version 13 with 73 reviewed labels applied (25 list search boxes, 48 number fields on the property forms, from captions directly above them).
+
+**What the reviewer found by driving the browser:**
+- **Why lists never opened a record:** the first row under the column headings of most lists is a **totals row** ("$25,663,769 · 87%"). The row finder clicked it every time. Clicking the record's name opens it (Opportunity details, Work Ticket details reached for the first time). Fix: rows without the per-row checkbox (when the record rows have one) and rows of numbers only are skipped; within a row, name-like cells are clicked before status badges ("N/A", "Open"), dates and numbers.
+- **Forms reached:** New Purchase Receipt (also Add Purchase Credit) with all its fields; New Payment and New Credit Memo open a "who is it for" dialog (Company / Contact / Invoice Number, Apply), cancelled without recording anything.
+- **Companies:** the Company field on a new contact lists existing companies only (no "add new"), and no app-wide New menu item creates a company. Where companies are created is still open; the test scenarios need it or an existing company as the parent.
+- **Scenario labels:** the event form's fields are "Branch", "Start Date/Time" and "End Date/Time" (the scenario used names from the field IDs); fixed in the stored scenarios.
+- **Bridge text clicks** are classified as links (navigation), so opening a record from a read-only list (Payments) is allowed; risky words still refuse the click.
+
+**Also:** `pnpm knowledge` applies reviewed labels, so a rebuild never drops them.
+
+**Stories:** purchase receipt and payment stories completed (back to draft for approval, since they changed); new drafts for opening and editing opportunities, opening work tickets and scheduling them, and page stories for the purchase receipt form, opportunity details and work ticket details.
+
+**Verification:** row finder checked under tsx on a grid with a totals row and a status badge (it picks the name); typecheck clean; unit 176/176; e2e 24/24.

@@ -217,7 +217,8 @@ export class AssistBridge {
       case "click-text": {
         // Visible text that discovery did not register as a control (a grid cell, a tile). One exact visible match only.
         const text = (c.text ?? "").trim();
-        const pseudo = { role: "button", accessibleName: text, tag: "span", aria: {}, stableAttributes: {}, context: {}, state: { visible: true, enabled: true } } as unknown as UIElement;
+        // Clicking visible text (a record's name in a list) is navigation, so it is classified as a link: risky words still count.
+        const pseudo = { role: "link", accessibleName: text, tag: "span", aria: {}, stableAttributes: {}, context: {}, state: { visible: true, enabled: true } } as unknown as UIElement;
         const risk = classifyRisk(pseudo);
         if (risk === "external" || (risk === "destructive" && !this.owned) || (risk !== "safe" && this.readOnlyHere(page))) throw new Error(`refused: "${text}" is ${risk}`);
         const loc = page.getByText(text, { exact: true }).filter({ visible: true });

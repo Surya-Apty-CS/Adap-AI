@@ -457,9 +457,14 @@ const ROW_SPOTS_FN = `(want) => {
   const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const txt = (el) => (el.textContent || "").trim();
   document.querySelectorAll("[data-adap-row]").forEach((x) => x.removeAttribute("data-adap-row"));
-  const rows = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
+  const all = Array.from(document.querySelectorAll('[role="row"], table tbody tr')).filter((r) =>
     vis(r) && !r.closest("thead") && !r.querySelector('th, [role="columnheader"]') && txt(r).length > 0
     && r.closest('[role="grid"], [role="treegrid"], [role="table"], table'));
+  // Totals / summary rows ("$25,663,769  87%") sit above the records: they have no per-row checkbox when the
+  // record rows do, or hold only numbers. Skip them.
+  const box = (r) => !!r.querySelector('input[type=checkbox], [role=checkbox]');
+  const numbersOnly = (r) => !/[A-Za-z]{2}/.test(txt(r));
+  const rows = (all.some(box) ? all.filter(box) : all).filter((r) => !numbersOnly(r));
   // want: text the row must contain (a record this tool created), else the first data row.
   const row = want ? rows.find((r) => txt(r).toLowerCase().includes(want.toLowerCase())) : rows[0];
   if (!row) return { how: want ? "no-matching-row" : "no-list", rows: rows.length, spots: 0 };
@@ -472,7 +477,11 @@ const ROW_SPOTS_FN = `(want) => {
     if (el.closest("button, [role=button], [role=checkbox], input, [role=menu], a[href^='mailto'], a[href^='tel']")) continue;
     if (getComputedStyle(el).cursor === "pointer" && el.children.length <= 2) add(el);
   }
-  for (const c of Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td'))) if (!c.querySelector("input, button, [role=checkbox], a[href^='mailto'], a[href^='tel']")) add(c);
+  // Text cells: name-like first (letters, not a status badge such as "N/A", "Open", "Won"), then the rest in column order.
+  const cells = Array.from(row.querySelectorAll('[role="gridcell"], [role="cell"], td')).filter((c) => !c.querySelector("input, button, [role=checkbox], a[href^='mailto'], a[href^='tel']"));
+  const badge = (c) => /^(n\\/a|none|yes|no|open|closed|won|lost|success|failed|pending|active|inactive|\\d+ ?\\w*)$/i.test(txt(c)) || !/[A-Za-z]{3}/.test(txt(c));
+  for (const c of cells.filter((c) => !badge(c))) add(c);
+  for (const c of cells) add(c);
   if (!spots.length) spots.push(row);
   spots.forEach((el, i) => el.setAttribute("data-adap-row", String(i)));
   return { how: row.querySelector("a[href]:not([href^='javascript']):not([href='#']):not([href^='mailto']):not([href^='tel']):not([href^='mailto']):not([href^='tel'])") ? "row-link" : "cell", rows: rows.length, spots: spots.length };
