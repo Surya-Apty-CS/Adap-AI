@@ -1075,3 +1075,24 @@ Calls take 1.2 to 3 s; one round of six calls cost $0.0009.
 **Verification:** the customer sandbox's coverage is identical before and after (105 cells: 47 approved, 5 without story, 53 not reached); a menu whose click handler sits on an inner element is clicked with the profile selector, and only the item itself without it; typecheck clean; unit 210/210; discovery e2e 10/10.
 
 **Alternatives considered:** a built-in library of "known component libraries" in code (rejected: still guesses per app, and grows with every customer); auto-detecting the library from the DOM (possible later, writing its guesses into the profile for review).
+
+
+---
+
+## 2026-11-26 — Balloons hold on to a field's wrapper, not its deepest input
+
+**Why:** on lookup fields the balloon was attached to the inner input, which the app removes or swaps when the user clicks (a display element becomes an input, a hidden `<select>` sits behind a widget, inline-edit cells re-create their input). The ring then lost its target at exactly the moment the user engaged. The owner asked for a wide, reliable anchor for every field, without drilling too deep, except for buttons and navigation links.
+
+**What:** `fieldAnchor(target)` in `packages/dom-engine/src/field-anchor.ts`, used by the balloon (`overlay.ts`) in `show`, `showInfo` and `retarget`, so step balloons, field tips and "Take me there" all get it.
+- Fields (inputs, selects, textareas, editable areas, and the roles textbox, combobox, searchbox, spinbutton, listbox, checkbox, radio, switch and slider): the balloon climbs to the outermost ancestor that still holds only this one visible field and stays about the field's size (height up to 2.5× or +72 px, width up to 1.6× or +260 px). The climb crosses shadow roots and looks past `display: contents` hosts. It stops at forms, fieldsets, dialogs, tables and rows, lists, landmarks, radio groups and tab panels. A table cell is the widest it goes.
+- A hidden field (behind a widget) starts from its first visible ancestor.
+- Buttons, links, tabs, menu items, options and anything that isn't a field are anchored exactly as found.
+- Popup lists (listbox, options) inside the wrapper don't count as another field, so an open dropdown never stops the climb.
+- The balloon keeps the named element (`target`) apart from the ring's `anchor`. "Is this a field" (card goes beside) reads the target. `retarget` with a swapped input in the same wrapper changes nothing.
+- Engagement (lifting the dim), popup detection (`aria-controls` inside the wrapper) and the cover check all work on the wider anchor unchanged.
+
+**Verification:** a browser check of 14 cases, all passing. Covered: a label-above form group; an autocomplete wrapper with an open button; a lookup whose display element is replaced by an input on click (the ring stays, before and after); a hidden select behind a widget; two inputs in one row (each stays on itself); a checkbox and a radio (their own labels); a table cell; a textarea inside a shadow root; a button and a nav link (unchanged); the card beside the field. Unit tests for field/action classification; unit 130/130 in the touched packages; typecheck clean.
+
+**Limits:** a block-level wrapper much wider than its field (a full-width form row with a 200 px input) is not taken, so the anchor stays on the innermost wrapper of field size. If the app replaces the whole wrapper too, the existing re-find (`retarget`) still applies.
+
+**Alternatives considered:** a list of known wrapper classes per component library (rejected: app-neutral code rule; could go into the per-app UI profile later if a layout needs it); hugging the union of the wrapper's visible content (would handle wide block wrappers, but every rect, scroll and cover check would need it; not worth it yet).

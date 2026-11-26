@@ -9,8 +9,10 @@
  *  - The card is placed beside the target AND any open popup (listbox, menu, calendar), never over them.
  *  - Inside a modal <dialog> (top layer) the balloon moves into the dialog; otherwise it would render
  *    under the dialog and its buttons would be inert.
+ *  - Fields are anchored by their wrapper (fieldAnchor), not the deepest input: lookups and comboboxes
+ *    swap their input when clicked, and the wrapper survives that. Buttons and links stay exact.
  */
-import { composedParent } from "@adap/dom-engine";
+import { composedParent, fieldAnchor } from "@adap/dom-engine";
 
 const STYLE = `
 :host { all: initial; }
@@ -181,7 +183,10 @@ export class Balloon {
   private ring: HTMLDivElement;
   private card: HTMLDivElement;
   private raf = 0;
+  /** What the ring holds on to: the field's wrapper, or the button/link itself. */
   private anchor: Element | null = null;
+  /** The element the guide named (the input, the button); the anchor is derived from it. */
+  private target: Element | null = null;
   /** Dim the page around the target (step balloons) until the user engages with it. */
   private dim = false;
   private engaged = false;
@@ -273,8 +278,10 @@ export class Balloon {
   }
 
   /** Point at a new element (the app re-rendered the target) without rebuilding the card. */
-  retarget(anchor: Element): void {
-    if (anchor === this.anchor) return;
+  retarget(target: Element): void {
+    this.target = target;
+    const anchor = fieldAnchor(target);
+    if (anchor === this.anchor) return; // the input was swapped inside the same wrapper: nothing moves
     this.anchor = anchor;
     this.host.dataset.anchored = "true";
     this.adopt();
@@ -300,7 +307,9 @@ export class Balloon {
     go();
   }
 
-  private start(anchor: Element | null, dim: boolean): void {
+  private start(target: Element | null, dim: boolean): void {
+    this.target = target;
+    const anchor = target && fieldAnchor(target);
     const same = anchor === this.anchor;
     this.anchor = anchor;
     this.dim = dim;
@@ -436,7 +445,7 @@ export class Balloon {
   }
 
   private isField(): boolean {
-    const a = this.anchor;
+    const a = this.target;
     if (!a) return false;
     if (/^(input|select|textarea)$/.test(a.localName)) return !/^(button|submit|reset|image)$/i.test(a.getAttribute("type") ?? "");
     return /^(combobox|textbox|searchbox|listbox|spinbutton)$/.test(a.getAttribute("role") ?? "") || a.getAttribute("contenteditable") === "true";
