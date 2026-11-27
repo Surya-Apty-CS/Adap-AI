@@ -103,7 +103,8 @@ export function applyStories(pack: KnowledgePack, set: StorySet | null | undefin
   const firstLabel = (p: ProcessGuide) => (p.steps[0]?.target?.label ?? p.steps[0]?.element?.name ?? "").trim().toLowerCase();
   // A story replaces a guide with the same id or title, and a discovered guide for the same form
   // (same start page, same first button), since it describes that form in people's words.
-  const replaced = (p: ProcessGuide) => storyProcs.some((s) => s.id === p.id || s.title.toLowerCase() === p.title.toLowerCase()
+  // (or the discovered guide discovery named after it: "discovered-<story id>")
+  const replaced = (p: ProcessGuide) => storyProcs.some((s) => s.id === p.id || p.id === `discovered-${s.id}` || s.title.toLowerCase() === p.title.toLowerCase()
     || (p.source === "discovered" && s.startPageTemplate === p.startPageTemplate && !!firstLabel(s) && firstLabel(s) === firstLabel(p)));
   return { ...pack, pages, fields, processes: [...pack.processes.filter((p) => !replaced(p)), ...storyProcs] };
 }

@@ -250,3 +250,33 @@ describe("a full alias match counts as naming the task", () => {
   it("'how do I add multiple filters' → the filter guide, even though the title's object isn't named", () =>
     expect(answerQuestion(applyStories(pack, set), "how do I add multiple filters", at("/accounts")).matched?.processId).toBe("filter-list"));
 });
+
+describe("guides that start on any page keep their selectors", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [{ id: "quick-add", title: "Quick add", summary: "", description: "", startPage: "*",
+    steps: [{ id: "1", say: "Click the **+** in the sidebar.", action: "click",
+      element: { elementId: "el_plus", role: "link", name: "", framePath: [], selectors: [{ strategy: "picker-css", value: "a.plus", shadowHostPath: [] }] } }],
+    outcome: "", confidence: "medium" }] });
+  it("an unnamed control (no label to find it by) is still found by its selector", () =>
+    expect(planWorkflow(applyStories(pack, set), "quick-add", at("/accounts")).steps[0]?.element?.selectors[0]?.value).toBe("a.plus"));
+  it("keeps what the user will see and record picks too", () => {
+    const withPick = StorySet.parse({ appId: pack.appId, processes: [{ id: "any-open", title: "Open from a list", summary: "", description: "", startPage: "*",
+      steps: [
+        { id: "1", say: "Click **Filter**.", action: "click", target: { label: "Filter", role: "button" }, expect: "The filter panel opens." },
+        { id: "2", say: "Click the account in the list to open it.", action: "read", page: "/accounts" },
+      ], outcome: "", confidence: "medium" }] });
+    const steps = planWorkflow(applyStories(pack, withPick), "any-open", at("/accounts")).steps;
+    expect(steps[0]?.expect).toBe("The filter panel opens.");
+    expect(steps[1]).toMatchObject({ kind: "choose-record", recordLinkTemplate: "/accounts/{id}" });
+  });
+});
+
+describe("a story replaces the guide discovery made for the same task", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [{ id: "create-contact", title: "Add a person", summary: "", description: "", startPage: "*",
+    steps: [{ id: "1", say: "Click **New Contact**.", action: "click", target: { label: "New Contact", role: "button" } }], outcome: "", confidence: "medium" }] });
+  it("discovered-<story id> is replaced, other discovered guides stay", () => {
+    const ids = applyStories(pack, set).processes.map((p) => p.id);
+    expect(ids).toContain("create-contact");
+    expect(ids).not.toContain("discovered-create-contact");
+    expect(ids).toContain("create-account");
+  });
+});

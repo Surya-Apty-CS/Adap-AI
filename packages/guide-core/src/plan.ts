@@ -84,6 +84,18 @@ export function planToPage(pack: KnowledgePack, target: string, pageUrl: string 
   return { ...base, steps: [goto, ...(via ?? []).map(navStep)], complete: false, notes: [] };
 }
 
+/** A process step as the extension gets it: every field it needs, in one place for every kind of plan. */
+function processStep(s: KnowledgePack["processes"][number]["steps"][number], pageTemplate: string): WorkflowStep {
+  return {
+    id: s.id, kind: s.kind, source: "process", action: s.action, ...(s.element ? { element: s.element } : {}),
+    instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}), pageTemplate,
+    required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
+    ...(s.recordLinkTemplate ? { recordLinkTemplate: s.recordLinkTemplate } : {}),
+    ...(s.target ? { target: s.target } : {}), ...(s.expect ? { expect: s.expect } : {}), ...(s.options ? { options: s.options } : {}),
+    ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
+  };
+}
+
 export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: string | undefined, completedStepIds: string[] = []): Workflow {
   const p = pack.processes.find((x) => x.id === processId);
   if (!p) throw new Error(`Unknown process ${processId}`);
@@ -96,11 +108,7 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
     if (!remaining.length) return { processId, title: p.title, fromTemplate: cur, steps: [], complete: true, notes: ["All steps are done."] };
     return {
       processId, title: p.title, fromTemplate: cur, complete: false, notes: cur ? [] : ["Open the list you want to work on first."],
-      steps: remaining.map((s) => ({
-        id: s.id, kind: s.kind, source: "process" as const, action: s.action, instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}),
-        pageTemplate: s.pageTemplate === "*" ? here : s.pageTemplate, required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
-        ...(s.target ? { target: s.target } : {}), ...(s.options ? { options: s.options } : {}), ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
-      })),
+      steps: remaining.map((s) => processStep(s, s.pageTemplate === "*" ? here : s.pageTemplate)),
     };
   }
   const notes: string[] = [];
@@ -111,14 +119,7 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
   const here = cur ? remaining.findIndex((s) => s.pageTemplate === cur) : -1;
   if (here > 0) { remaining = remaining.slice(here); notes.push("You're already partway through, so earlier steps are skipped."); }
 
-  const processSteps: WorkflowStep[] = remaining.map((s) => ({
-    id: s.id, kind: s.kind, source: "process", action: s.action, ...(s.element ? { element: s.element } : {}),
-    instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}), pageTemplate: s.pageTemplate,
-    required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
-    ...(s.recordLinkTemplate ? { recordLinkTemplate: s.recordLinkTemplate } : {}),
-    ...(s.target ? { target: s.target } : {}), ...(s.expect ? { expect: s.expect } : {}), ...(s.options ? { options: s.options } : {}),
-    ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
-  }));
+  const processSteps: WorkflowStep[] = remaining.map((s) => processStep(s, s.pageTemplate));
   const target = remaining[0]!.pageTemplate;
   if (cur === target) return { ...base, steps: processSteps, complete: false, notes };
 
