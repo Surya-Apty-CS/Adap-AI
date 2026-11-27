@@ -10,3 +10,6 @@ apps/extension/dist/
 
 # Tenant / application information: stored in the database, local copies only
 tenant-data/
+
+# Claude Code local settings
+.claude/settings.local.json
