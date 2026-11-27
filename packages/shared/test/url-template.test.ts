@@ -9,8 +9,8 @@ describe("toUrlTemplate: outputs pinned (element IDs and reviewed labels depend 
     ["https://x/", "/"],
     ["https://x/page#section-2", "/page"], // a plain anchor is not a route
     ["https://x/app/purchasing/inventory/details/4521/locations", "/app/purchasing/inventory/details/{id}/locations"],
-    ["https://org.lightning.force.com/lightning/r/Opportunity/006Ht00000A1b2cXYZ/view", "/lightning/r/Opportunity/{recordId}/view"],
-    ["https://org.lightning.force.com/lightning/o/Opportunity/list?filterName=Recent", "/lightning/o/Opportunity/list"],
+    ["https://crm.example.com/app/r/Opportunity/006Ht00000A1b2cXYZ/view", "/app/r/Opportunity/{recordId}/view"],
+    ["https://crm.example.com/app/o/Opportunity/list?filterName=Recent", "/app/o/Opportunity/list"],
     ["https://x/a/3f2b8c1e-1d2c-4b5a-9e8f-0a1b2c3d4e5f", "/a/{uuid}"],
     ["https://x/cal/2026-11-12", "/cal/{date}"],
   ])("%s → %s", (url, template) => expect(toUrlTemplate(url).template).toBe(template));

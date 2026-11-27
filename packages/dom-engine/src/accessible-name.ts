@@ -13,7 +13,7 @@ const NAME_FROM_CONTENT = new Set(["button", "link", "tab", "menuitem", "menuite
 
 function byId(el: Element, id: string): Element | null {
   const root = el.getRootNode() as Document | ShadowRoot;
-  // Salesforce LWC synthetic shadow THROWS "Disallowed method getElementById on ShadowRoot".
+  // Emulated ("synthetic") shadow roots THROW "Disallowed method getElementById on ShadowRoot".
   // So: try it, and fall back to an attribute query (seen in a real org run, 2026-10-27).
   try {
     if (typeof root.getElementById === "function") return root.getElementById(id);
@@ -42,7 +42,7 @@ function visibleText(el: Element): string {
   return out;
 }
 
-/** "To Do ListTo Do List" → "To Do List" (Salesforce repeats text for assistive tech). */
+/** "To Do ListTo Do List" → "To Do List" (some apps repeat text for assistive tech). */
 export function collapseRepeats(s: string): string {
   const m = s.match(/^(.{2,}?)(?:\s*\1)+$/);
   return m ? m[1]! : s;

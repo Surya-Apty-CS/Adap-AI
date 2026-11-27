@@ -38,7 +38,7 @@ export function walkDeep(root: Document | ShadowRoot, visit: (el: Element) => vo
 }
 
 /**
- * Duck-typed shadow-root check. Salesforce LWC "synthetic shadow" emulates shadow roots in JS,
+ * Duck-typed shadow-root check. A "synthetic shadow" polyfill emulates shadow roots in JS,
  * and those objects may fail `instanceof ShadowRoot`; anything that is a fragment with a host counts.
  */
 export function isShadowRoot(n: Node): n is ShadowRoot {

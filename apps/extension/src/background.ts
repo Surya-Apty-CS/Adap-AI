@@ -78,6 +78,10 @@ async function start(tabId: number, processId: string, showLabel?: string): Prom
     ...(last ? { finalStep: { id: last.id, pageTemplate: last.pageTemplate, ...(last.completion.urlTemplate ? { urlTemplate: last.completion.urlTemplate } : {}) } } : {}),
   };
   await saveSession(s);
+  // A modal or pop-up left open would cover the balloon: close it first (not one the first step is in, nor one
+  // with unsaved input). The content script answers once it's done.
+  const cleared = await toFrame<{ keptUnsaved?: number; left?: number } | null>(tabId, { type: "page:clear-popups", ...(workflow.steps[0] ? { step: workflow.steps[0] } : {}) }, 0);
+  if (cleared?.keptUnsaved) { s.message = "A window with unsaved changes is open. Save or close it, then continue with the guide."; await saveSession(s); }
   await show(tabId);
   return s;
 }
@@ -132,7 +136,7 @@ function onNavigated(details: { tabId: number; frameId: number }): void {
   timers.set(details.tabId, setTimeout(() => void replan(details.tabId), 500));
 }
 chrome.webNavigation.onCompleted.addListener(onNavigated);
-chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated); // SPA routes (Salesforce Lightning)
+chrome.webNavigation.onHistoryStateUpdated.addListener(onNavigated); // SPA routes (history API)
 chrome.tabs.onRemoved.addListener((tabId) => void chrome.storage.session.remove(key(tabId)));
 
 // ------------------------------------------------------------------ document-sourced content (cached per origin)

@@ -9,7 +9,7 @@ export interface TemplateRule { pattern: string; replace: string }
 const SEGMENT_RULES: [RegExp, string][] = [
   [/^\d+$/, "{id}"],
   [/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "{uuid}"],
-  [/^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/, "{recordId}"], // Salesforce-style IDs, only if mixed digits+letters (checked below)
+  [/^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/, "{recordId}"], // 15/18-character IDs, only if mixed digits+letters (checked below)
   [/^\d{4}-\d{2}-\d{2}$/, "{date}"],
 ];
 

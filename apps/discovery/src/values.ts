@@ -2,14 +2,14 @@
  * Scenario value placeholders, resolved at run time.
  *   {{run}}      → short run ID (repeated runs create distinguishable records)
  *   {{date:+N}}  → today + N days in the app's date format
- * The date format comes from the app when it exposes one (Salesforce: $A.get("$Locale.shortDateFormat")),
+ * The date format comes from the app when it exposes one (a locale setting the page exposes),
  * otherwise US "M/d/yyyy". Typing a date in the user's own format is what a real user does.
  */
 import type { Page } from "playwright";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/** Format a date with Java/Salesforce-style tokens: yyyy yy MMMM MMM MM M dd d. */
+/** Format a date with Java-style tokens: yyyy yy MMMM MMM MM M dd d. */
 export function formatDate(d: Date, pattern: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return pattern.replace(/yyyy|yy|MMMM|MMM|MM|M|dd|d/g, (t) => {

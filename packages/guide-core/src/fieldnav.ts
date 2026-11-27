@@ -21,9 +21,13 @@ import { stem, tokens } from "./text.js";
 const NAV_WORDS = new Set(["open", "show", "take", "go", "goto", "find", "where", "locate", "highlight", "field", "see", "view", "need", "want",
   "get", "bring", "navigate", "page", "screen", "section", "box", "which", "there", "here", "set", "enter", "fill", "change", "update", "put",
   "select", "choose", "record", "look", "lookup", "search", "check", "edit", "modify", "add", "make", "create", "new", "inside", "within", "from", "at", "under", "list", "lists", "tab"]);
-/** URL path words that say what kind of page it is, not what it's about. */
+/**
+ * URL path words that say what kind of page it is, not what it's about (plain words, true for any app). File
+ * extensions, one-letter segments and words on most of the app's pages are dropped by rule in pageWords, so no
+ * web platform or product needs to be named here.
+ */
 const PATH_NOISE = new Set(["app", "apps", "index", "home", "new", "edit", "create", "add", "details", "detail", "view", "overview", "list", "search",
-  "all", "main", "page", "pages", "r", "o", "lightning", "ui", "web", "html", "php", "aspx", "jsp", "do", "default", "dashboard"]);
+  "all", "main", "page", "pages", "ui", "web", "default", "dashboard"]);
 /**
  * Generic language synonyms and abbreviations (both directions), true for any application. Business terms
  * ("deal" for an opportunity, "supplier" for a vendor) are the app's own: its glossary aliases, added per pack.
@@ -103,10 +107,16 @@ function pageWords(pack: KnowledgePack): Map<string, string[]> {
   const df = new Map<string, number>();
   for (const p of pack.pages) for (const w of new Set(titleTokens(p.title))) df.set(w, (df.get(w) ?? 0) + 1);
   const common = (w: string) => pack.pages.length >= 4 && (df.get(w) ?? 0) / pack.pages.length > 0.3;
+  // Path words: a segment's file extension ("/orders.xyz") is dropped, and so are words on most pages (the app's
+  // own prefix, a platform's fixed path parts): they say nothing about one page.
+  const pathWords = (t: string) => t.split(/[/#?&=]/).filter((s) => s && !s.includes("{"))
+    .flatMap((s) => s.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").split(/[-_.\s]+/)).map((s) => s.toLowerCase()).filter((s) => s.length > 1);
+  const segDf = new Map<string, number>();
+  for (const p of pack.pages) for (const w of new Set(pathWords(p.template))) segDf.set(w, (segDf.get(w) ?? 0) + 1);
+  const commonSeg = (w: string) => pack.pages.length >= 4 && (segDf.get(w) ?? 0) / pack.pages.length > 0.5;
   const out = new Map<string, string[]>();
   for (const p of pack.pages) {
-    const segs = p.template.split(/[/#?&=]/).filter((s) => s && !s.includes("{"))
-      .flatMap((s) => s.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[-_.\s]+/)).map((s) => s.toLowerCase()).filter((s) => s.length > 1 && !PATH_NOISE.has(s));
+    const segs = pathWords(p.template).filter((s) => !PATH_NOISE.has(s) && !commonSeg(s));
     const into = pack.nav.filter((e) => e.to === p.template && e.kind === "link").map((e) => e.label);
     const ws = [...p.names.flatMap((n) => tokens(n)), ...titleTokens(p.title).filter((w) => !common(w)), ...segs.map(stem), ...into.flatMap((l) => tokens(l))];
     out.set(p.template, [...new Set(ws.filter((w) => !PATH_NOISE.has(w)))]);

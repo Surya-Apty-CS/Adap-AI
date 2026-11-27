@@ -5,6 +5,7 @@
  * saved. Never reads password fields; reports field names, never values.
  */
 import { liveFieldLabel } from "@adap/dom-engine";
+import { holds } from "./popups.js";
 
 const before = new WeakMap<Element, string>(); // value when the user focused the field
 const edited = new Set<Element>();
@@ -53,4 +54,13 @@ export function unsavedFields(): string[] {
     names.push(name || "a field");
   }
   return [...new Set(names)];
+}
+
+/** Unsaved user edits inside `container` (a dialog about to be closed). */
+export function hasUnsavedIn(container: Element): boolean {
+  for (const el of edited) {
+    if (!el.isConnected || !holds(container, el)) continue;
+    if (valueOf(el as HTMLElement) !== before.get(el)) return true;
+  }
+  return false;
 }

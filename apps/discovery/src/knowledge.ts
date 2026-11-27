@@ -24,7 +24,7 @@ export function fieldLabel(e: Pick<UIElement, "accessibleName" | "stableAttribut
   return labelFromKeys([attrs.name, attrs.id, ...(e.context.ancestors ?? []).flatMap((a) => [a.attrs?.name, a.attrs?.id])]) ?? "";
 }
 
-/** A date picker (native, or a calendar widget such as PrimeNG p-calendar / a "datepicker" wrapper). */
+/** A date picker (native, or a component library's calendar widget / a "datepicker" wrapper). */
 function isDatePicker(e: Pick<UIElement, "inputType" | "stableAttributes" | "context">): boolean {
   if (e.inputType && /^(date|datetime-local|month|week|time)$/.test(e.inputType)) return true;
   const keys = [e.stableAttributes.id, e.stableAttributes.name, ...(e.context.ancestors ?? []).flatMap((a) => [a.tag, a.attrs?.id, a.attrs?.name])];
@@ -117,7 +117,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
   /** A link that sits in a table row / grid cell / list item: one record among many. */
   const inRecordList = (e: UIElement) =>
     e.context.ancestors.some((a) => ["td", "th", "tr", "li"].includes(a.tag) || ["row", "gridcell", "cell", "rowheader", "listitem"].includes(a.role ?? "")) ||
-    // Component-based tables (Salesforce lightning-datatable / list views): the cell is deeper than 4 ancestors.
+    // Component-based tables (web-component data tables, list views): the cell is deeper than 4 ancestors.
     e.context.shadowHosts.some((h) => /datatable|data-table|grid|list-view|listview|related-list/i.test(h));
 
   const refOf = (e: UIElement): ElementRef => ({
@@ -249,7 +249,7 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
       .flatMap((i) => {
         const o = obsByInt.get(i.id);
         if (o?.validationMessages.length) return o.validationMessages;
-        // Not exposed as an alert (e.g. Salesforce inline field errors): use the text the check verified.
+        // Not exposed as an alert (e.g. inline field errors): use the text the check verified.
         const t = i.expectation?.validationMessageIncludes ?? i.expectation?.textVisible;
         return o?.outcome === "expectation-met" && t ? [t] : [];
       });

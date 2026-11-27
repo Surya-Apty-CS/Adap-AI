@@ -10,7 +10,8 @@ import type { ToBackground, ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
 import { relabelInstruction } from "./relabel.js";
 import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
-import { startPageState, unsavedFields } from "./page-state.js";
+import { hasUnsavedIn, startPageState, unsavedFields } from "./page-state.js";
+import { closePopups, holds } from "./popups.js";
 
 let balloon: Balloon | null = null;
 let cleanup: (() => void) | null = null;
@@ -56,7 +57,7 @@ function findElement(step: WorkflowStep): Element | null {
 function findBySelectors(step: WorkflowStep): Element | null {
   for (const sel of step.element?.selectors ?? []) {
     let el = resolveOne(document, sel);
-    // Synthetic shadow (some Salesforce components) is flat DOM in the extension's isolated world:
+    // Synthetic (emulated) shadow DOM is flat DOM in the extension's isolated world:
     // retry without the shadow-host chain.
     if (!el && sel.shadowHostPath.length && sel.strategy !== "role-name") el = resolveOne(document, { ...sel, shadowHostPath: [] });
     if (el && visible(el)) return el;
@@ -189,7 +190,7 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
     required: step.required, anchored: !!el || !!msg.elsewhere,
   });
   let unwatch = watch(step, el, done);
-  // Frameworks re-render fields (Salesforce LWC, Angular): follow the replacement element so the
+  // Frameworks re-render fields: follow the replacement element so the
   // ring stays on it and completion is still detected.
   const follow = el && !isRecord ? setInterval(() => {
     if (finished || el!.isConnected) return;
@@ -211,6 +212,15 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
     return true; // answer asynchronously (the background waits to know whether any frame found the field)
   }
   else if (msg.type === "docs:find-record") void findRecord(msg);
+  else if (msg.type === "page:clear-popups") {
+    void (async () => {
+      // The app's own popup panels (component-library overlays without ARIA roles), from its profile.
+      const content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as { ui?: { popupSelectors?: string[] } } | null;
+      const target = msg.step && msg.step.kind !== "goto" ? (msg.step.kind === "choose-record" ? findRecordList(msg.step) : findElement(msg.step)) : null;
+      return closePopups({ keep: (win) => !!target && holds(win, target), unsaved: hasUnsavedIn, extra: content?.ui?.popupSelectors ?? [] });
+    })().then(sendResponse, () => sendResponse(null));
+    return true; // answered asynchronously
+  }
   else if (msg.type === "page:dirty?") {
     const fields = unsavedFields();
     sendResponse({ dirty: fields.length > 0, fields });

@@ -249,7 +249,7 @@ export type AppContent = z.infer<typeof AppContent>;
 export const KnowledgePack = z.object({
   appId: z.string(),
   appName: z.string(),
-  origin: z.string(), // where the app runs, e.g. https://x.lightning.force.com
+  origin: z.string(), // where the app runs, e.g. https://crm.example.com
   /** Extra origins that belong to the app (login/redirect domains are not included). */
   generatedAt: z.string(),
   runId: z.string(),

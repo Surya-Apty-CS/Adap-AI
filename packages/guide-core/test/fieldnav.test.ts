@@ -194,3 +194,14 @@ describe("home and go-to, without taking other questions", () => {
     expect(answerQuestion(events, "take me to log event", at("/settings")).navigate).toMatchObject({ targetTemplate: "/events", pageOnly: true });
   });
 });
+
+describe("page words from addresses, without naming any web platform", () => {
+  const legacy = KnowledgePack.parse({ ...demo, pages: [...demo.pages, page("/legacy/orders.xyz", "Acme Ops | Legacy", [])] });
+  it("a file extension on a path segment is ignored ('/orders.xyz' is about orders)", () =>
+    expect(answerQuestion(legacy, "take me to the orders page", at("/settings")).navigate?.targetTemplate).toBe("/legacy/orders.xyz"));
+  it("a path word on most pages says nothing about one page", () => {
+    const portal = KnowledgePack.parse({ ...demo, pages: ["/portal/a", "/portal/b", "/portal/c", "/portal/d", "/portal/orders"].map((t) => page(t, "Acme | x", [])) });
+    expect(answerQuestion(portal, "take me to the portal page", at("/portal/a")).navigate?.pageOnly ?? false).toBe(false);
+    expect(answerQuestion(portal, "take me to the orders page", at("/portal/a")).navigate?.targetTemplate).toBe("/portal/orders");
+  });
+});

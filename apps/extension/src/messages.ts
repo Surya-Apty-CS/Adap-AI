@@ -38,6 +38,8 @@ export type ToContent =
   /** elsewhere: the step belongs to another page than the one open (don't point at a look-alike here). */
   | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string; elsewhere?: boolean }
   | { type: "guide:hide" }
+  /** Before a guide starts: close open modals/pop-ups that would hide it, except one holding `step`. Answers ClearResult. */
+  | { type: "page:clear-popups"; step?: WorkflowStep }
   | { type: "docs:show"; anchorLabel: string }
   | { type: "docs:tip"; tipId: string }
   /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */

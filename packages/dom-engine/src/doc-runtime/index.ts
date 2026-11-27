@@ -210,7 +210,7 @@ export function isComplete(value: string, pattern?: string, template?: string): 
   return value.trim() !== "";
 }
 
-/** Append text to a field, keeping what's there (React/Angular-safe native setter + input/change events). */
+/** Append text to a field, keeping what's there (framework-safe native setter + input/change events). */
 export function appendText(el: Element, text: string): boolean {
   const target = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el : el.querySelector?.("textarea, input")) as HTMLTextAreaElement | HTMLInputElement | null;
   if (target) {

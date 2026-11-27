@@ -114,7 +114,7 @@ describe("element extraction", () => {
   });
 });
 
-describe("hostile DOM APIs (Salesforce synthetic shadow)", () => {
+describe("hostile DOM APIs (emulated, synthetic shadow roots)", () => {
   it("names elements even when ShadowRoot.getElementById throws", () => {
     document.body.innerHTML = `<x-field></x-field>`;
     const root = document.querySelector("x-field")!.attachShadow({ mode: "open" });

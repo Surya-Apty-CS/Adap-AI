@@ -29,10 +29,10 @@ describe("page identity across origins", () => {
   });
 });
 
-describe("platform URL templates (Salesforce Lightning)", () => {
-  it("templates Lightning record URLs", () => {
-    expect(toUrlTemplate("https://org.lightning.force.com/lightning/r/Opportunity/006Ht00000A1b2cXYZ/view").template).toBe("/lightning/r/Opportunity/{recordId}/view");
-    expect(toUrlTemplate("https://org.lightning.force.com/lightning/o/Opportunity/list?filterName=Recent").template).toBe("/lightning/o/Opportunity/list");
+describe("record URLs with 15/18-character IDs", () => {
+  it("templates record and list URLs", () => {
+    expect(toUrlTemplate("https://crm.example.com/app/r/Opportunity/006Ht00000A1b2cXYZ/view").template).toBe("/app/r/Opportunity/{recordId}/view");
+    expect(toUrlTemplate("https://crm.example.com/app/o/Opportunity/list?filterName=Recent").template).toBe("/app/o/Opportunity/list");
   });
 });
 

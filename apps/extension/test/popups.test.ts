@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+/** Before a guide: open windows that would hide the balloon are closed, safely. */
+import { beforeEach, describe, expect, it } from "vitest";
+import { closePopups, holds, openPopups } from "../src/popups.js";
+
+const add = (html: string) => { const d = document.createElement("div"); d.innerHTML = html; document.body.append(d.firstElementChild!); };
+const run = (opts: Partial<Parameters<typeof closePopups>[0]> = {}) => closePopups({ keep: () => false, unsaved: () => false, settleMs: 5, ...opts });
+
+beforeEach(() => { document.body.innerHTML = ""; });
+
+describe("closing what covers the page", () => {
+  it("closes a modal with its own close button", async () => {
+    add(`<div role="dialog" aria-modal="true" id="m"><h2>New Task</h2><button aria-label="Close">x</button><button>Save</button></div>`);
+    document.querySelector("#m button")!.addEventListener("click", () => document.querySelector("#m")!.remove());
+    expect(await run()).toMatchObject({ closed: 1, left: 0 });
+  });
+  it("prefers Close over Cancel, and never presses Save", async () => {
+    add(`<div role="dialog" id="m"><button id="save">Save</button><button id="cancel">Cancel</button><button id="x" title="Close">×</button></div>`);
+    const pressed: string[] = [];
+    for (const b of document.querySelectorAll("#m button")) b.addEventListener("click", () => { pressed.push(b.id); if (b.id !== "save") document.querySelector("#m")?.remove(); });
+    await run();
+    expect(pressed).toEqual(["x"]);
+  });
+  it("closes one that only listens for Escape", async () => {
+    add(`<div role="dialog" id="m"><p>Tip of the day</p></div>`);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelector("#m")?.remove(); }, { once: true });
+    expect(await run()).toMatchObject({ closed: 1 });
+  });
+  it("closes the app's own popup panels (profile selectors) as well", async () => {
+    add(`<div class="lib-overlay" id="p"><button aria-label="Close">x</button></div>`);
+    document.querySelector("#p button")!.addEventListener("click", () => document.querySelector("#p")!.remove());
+    expect(openPopups()).toHaveLength(0);
+    expect(await run({ extra: [".lib-overlay"] })).toMatchObject({ closed: 1 });
+  });
+});
+
+describe("what stays open", () => {
+  it("the window the guide's first step is in", async () => {
+    add(`<div role="dialog" id="m"><input id="subject"><button aria-label="Close">x</button></div>`);
+    const target = document.querySelector("#subject")!;
+    expect(await run({ keep: (w) => w.contains(target) })).toMatchObject({ closed: 0, keptForGuide: 1 });
+    expect(document.querySelector("#m")).not.toBeNull();
+  });
+  it("a window with unsaved input", async () => {
+    add(`<div role="dialog" id="m"><input value="typed"><button aria-label="Close">x</button></div>`);
+    expect(await run({ unsaved: () => true })).toMatchObject({ closed: 0, keptUnsaved: 1 });
+    expect(document.querySelector("#m")).not.toBeNull();
+  });
+  it("a confirmation: its Yes/Delete is never clicked", async () => {
+    add(`<div role="alertdialog" id="c"><p>Delete this record?</p><button id="yes">Yes</button><button id="no">No</button></div>`);
+    let deleted = false;
+    document.querySelector("#yes")!.addEventListener("click", () => { deleted = true; });
+    const r = await run();
+    expect(deleted).toBe(false);
+    expect(r.left).toBe(1);
+  });
+  it("the guide's own balloon", async () => {
+    const host = document.createElement("adap-guide"); host.setAttribute("role", "dialog"); document.body.append(host);
+    expect(openPopups()).toHaveLength(0);
+  });
+});
+
+describe("review cases", () => {
+  // Most modal frameworks close the topmost window on Escape (a document listener).
+  const escapeClosesTopmost = () => document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const wins = [...document.querySelectorAll("[role=dialog]")];
+    wins.at(-1)?.remove();
+  });
+  it("Escape is never sent while a kept window (unsaved input) is open: it would close that one", async () => {
+    add(`<div role="dialog" id="behind"><p>No close button</p></div>`);
+    add(`<div role="dialog" id="kept"><input value="typed"></div>`);
+    escapeClosesTopmost();
+    const r = await run({ unsaved: (w) => w.id === "kept" });
+    expect(document.querySelector("#kept")).not.toBeNull();
+    expect(r.keptUnsaved).toBe(1);
+  });
+  it("the same for the window the guide's first step is in, wherever it sits", async () => {
+    add(`<div role="dialog" id="kept"><input id="subject"></div>`);
+    add(`<div role="dialog" id="front"><p>No close button</p></div>`);
+    escapeClosesTopmost();
+    await run({ keep: (w) => w.id === "kept" });
+    expect(document.querySelector("#kept")).not.toBeNull();
+  });
+  it("a business action that says Close ('Close ticket') is never pressed; the window's own Close is", async () => {
+    add(`<div role="dialog" id="m"><button id="biz" title="Close ticket">✓</button><button id="x" aria-label="Close">×</button></div>`);
+    const pressed: string[] = [];
+    for (const b of document.querySelectorAll("#m button")) b.addEventListener("click", () => { pressed.push(b.id); if (b.id === "x") document.querySelector("#m")?.remove(); });
+    await run();
+    expect(pressed).toEqual(["x"]);
+  });
+  it("a Cancel link to another page is not followed; a #-link Cancel is used", async () => {
+    add(`<div role="dialog" id="m"><a id="away" href="/list">Cancel</a></div>`);
+    let followed = false;
+    document.querySelector("#away")!.addEventListener("click", (e) => { followed = true; e.preventDefault(); });
+    await run();
+    expect(followed).toBe(false);
+    document.body.innerHTML = "";
+    add(`<div role="dialog" id="m2"><a id="here" href="#">Cancel</a></div>`);
+    document.querySelector("#here")!.addEventListener("click", (e) => { e.preventDefault(); document.querySelector("#m2")?.remove(); });
+    expect(await run()).toMatchObject({ closed: 1 });
+  });
+  it("nested windows: the outer one holding the guide's window is kept and counted once", async () => {
+    add(`<div role="dialog" id="outer"><div role="dialog" id="inner"><input id="t"></div><button aria-label="Close">x</button></div>`);
+    const t = document.querySelector("#t")!;
+    expect(await run({ keep: (w) => w.contains(t) })).toMatchObject({ keptForGuide: 1, closed: 0 });
+  });
+  it("an invalid profile selector is ignored", () => expect(() => openPopups(["::nope(", ".ok"])).not.toThrow());
+});
+
+describe("web components and frames", () => {
+  const dialogWithShadowInput = () => {
+    add(`<div role="dialog" id="m"><x-field></x-field><button aria-label="Close">x</button></div>`);
+    const root = document.querySelector("x-field")!.attachShadow({ mode: "open" });
+    root.innerHTML = `<input id="inner">`;
+    document.querySelector("#m button")!.addEventListener("click", () => document.querySelector("#m")?.remove());
+    return root.querySelector("#inner")!;
+  };
+  it("a guide target inside a component's shadow root keeps its window", async () => {
+    const target = dialogWithShadowInput();
+    expect(holds(document.querySelector("#m")!, target)).toBe(true);
+    expect(await run({ keep: (w) => holds(w, target) })).toMatchObject({ keptForGuide: 1, closed: 0 });
+  });
+  it("unsaved input inside a component's shadow root keeps its window", async () => {
+    const input = dialogWithShadowInput();
+    expect(await run({ unsaved: (w) => holds(w, input) })).toMatchObject({ keptUnsaved: 1, closed: 0 });
+    expect(document.querySelector("#m")).not.toBeNull();
+  });
+  it("a window with an embedded frame is left open, and no Escape is sent while it shows", async () => {
+    add(`<div role="dialog" id="f"><iframe></iframe><button id="x" aria-label="Close">x</button></div>`);
+    add(`<div role="dialog" id="other"><p>No close button</p></div>`);
+    let clicked = false, escaped = false;
+    document.querySelector("#x")!.addEventListener("click", () => { clicked = true; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") escaped = true; });
+    const r = await run();
+    expect(clicked).toBe(false);
+    expect(escaped).toBe(false);
+    expect(r.left).toBeGreaterThanOrEqual(1);
+    expect(document.querySelector("#f")).not.toBeNull();
+  });
+});

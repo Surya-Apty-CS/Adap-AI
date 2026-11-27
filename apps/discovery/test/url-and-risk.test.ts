@@ -7,7 +7,7 @@ describe("URL templates", () => {
     ["http://x/accounts/42", "/accounts/{id}"],
     ["http://x/accounts/42/", "/accounts/{id}"],
     ["http://x/opportunities/new?account=1", "/opportunities/new"],
-    ["http://x/lightning/r/Opportunity/006Ht00000A1b2cXYZ/view", "/lightning/r/Opportunity/{recordId}/view"],
+    ["http://x/app/r/Opportunity/006Ht00000A1b2cXYZ/view", "/app/r/Opportunity/{recordId}/view"],
     ["http://x/u/3f2b8c1e-1234-4abc-9def-0123456789ab", "/u/{uuid}"],
     ["http://x/reports/2026-10-27", "/reports/{date}"],
     ["http://x/settings", "/settings"],

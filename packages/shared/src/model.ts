@@ -112,7 +112,7 @@ export const Page = z.object({
   frames: z.array(z.array(FrameHop)), // every non-top frame path scanned on this page
   /** record-open: reached by clicking the first row of a list (record pages whose rows aren't links). */
   discoveredVia: z.enum(["config-route", "link", "observed-navigation", "record-open"]),
-  /** Other URL templates that redirect to this page (e.g. Salesforce /lightning/o/X/home → /lightning/o/X/list). */
+  /** Other URL templates that redirect to this page (e.g. /orders/home → /orders/list). */
   aliases: z.array(z.string()).default([]),
   /** How confident we are that all example URLs really are the same page. */
   templateCheck: z.object({
@@ -203,8 +203,8 @@ export type SelectorCandidate = z.infer<typeof SelectorCandidate>;
 // ---------------------------------------------------------------- Interactions & observations
 /**
  * click/fill/select/check map to native controls. "choose" opens a custom combobox (button + listbox,
- * e.g. Salesforce lightning-combobox) and picks an option. "lookup" types into a search field and
- * picks a matching suggestion (e.g. Salesforce "Account Name").
+ * e.g. a component-library combobox) and picks an option. "lookup" types into a search field and
+ * picks a matching suggestion (e.g. "Account Name").
  */
 export const ActionKind = z.enum(["click", "fill", "select", "check", "choose", "lookup", "navigate"]);
 export const Risk = z.enum(["safe", "input", "mutating", "destructive", "external"]);
@@ -222,7 +222,7 @@ export const ElementQuery = z.object({
 
 export const Expectation = z.object({
   urlTemplate: z.string().optional(),
-  /** Alternative acceptable templates (e.g. Salesforce opens /lightning/r/{recordId}/view first). */
+  /** Alternative acceptable templates (e.g. an app that opens /records/{recordId}/view first). */
   urlTemplateAnyOf: z.array(z.string()).optional(),
   textVisible: z.string().optional(),
   elementVisible: ElementQuery.optional(),

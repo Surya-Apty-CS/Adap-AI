@@ -104,6 +104,24 @@ describe("extension on the demo CRM", () => {
     await page.close();
   });
 
+  it("Guide me closes a modal left open over the page, then points at the first step", async () => {
+    const { page, tabId } = await openTab("/accounts/1");
+    // Something the user left open: a full-screen modal with its own close button.
+    await page.evaluate(() => {
+      const m = document.createElement("div");
+      m.id = "leftover"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
+      m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center";
+      m.innerHTML = `<div style="background:#fff;padding:24px"><h2>Tip of the day</h2><button aria-label="Close">×</button></div>`;
+      m.querySelector("button")!.addEventListener("click", () => m.remove());
+      document.body.append(m);
+    });
+    await start(tabId, "create-opportunity");
+    await expect.poll(() => page.locator("#leftover").count(), { timeout: 10_000 }).toBe(0);
+    await expectBalloon(page, "Click New Opportunity");
+    await expect.poll(() => page.locator("adap-guide[data-kind=step]").getAttribute("data-anchored")).toBe("true");
+    await page.close();
+  });
+
   it("guides a create from an account page: auto-skips the pre-filled Account, skips optional steps", async () => {
     const { page, tabId } = await openTab("/accounts/1");
     await start(tabId, "create-opportunity");

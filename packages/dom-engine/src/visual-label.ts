@@ -1,6 +1,6 @@
 /**
  * The caption a person sees next to a form control that has no programmatic label.
- * Many component libraries (PrimeNG calendars and dropdowns, custom grids) render
+ * Many component libraries (calendars and dropdowns, custom grids) render
  *   <div class="field"><span>Start Date *</span><p-calendar><input …></p-calendar></div>
  * with no <label for>, aria-label or aria-labelledby, so the accessible name is empty or a
  * placeholder ("Select One"). Guides must still say "Pick a date for **Start Date**", never
@@ -53,7 +53,7 @@ const hasField = (n: Node, self: Element) =>
 function scan(start: Node | null, next: (n: Node) => Node | null, self: Element): string | "stop" | "none" {
   let checked = 0;
   for (let s = start; s && checked < 4; s = next(s)) {
-    if (s.nodeType === 8) continue; // comment (Angular anchors)
+    if (s.nodeType === 8) continue; // comment (framework anchors)
     if (s instanceof Element) {
       if (HEADING.test(s.localName) || s.getAttribute("role") === "heading") return "stop";
       if (hasField(s, self)) return "stop";

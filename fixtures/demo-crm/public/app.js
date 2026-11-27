@@ -88,7 +88,7 @@ if (form) {
   });
 }
 
-// Custom combobox (button + listbox), like Salesforce lightning-combobox.
+// Custom combobox (button + listbox), like a component-library combobox.
 document.querySelectorAll('button[role="combobox"]').forEach((btn) => {
   const list = document.getElementById(btn.getAttribute("aria-controls"));
   btn.addEventListener("click", () => { const open = list.hidden; list.hidden = !open; btn.setAttribute("aria-expanded", String(open)); });
@@ -97,7 +97,7 @@ document.querySelectorAll('button[role="combobox"]').forEach((btn) => {
   }));
 });
 
-// Lookup (search input + suggestions), like a Salesforce lookup field.
+// Lookup (search input + suggestions), like a CRM lookup field.
 const CAMPAIGNS = ["Spring Expo 2026", "Summer Webinar Series", "Partner Summit"];
 const lookup = document.getElementById("campaign");
 if (lookup) {

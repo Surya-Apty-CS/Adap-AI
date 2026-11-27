@@ -111,7 +111,7 @@ export async function act(
   let before = await snapshot(state, page, obsId);
   let el = spec.elementId ? state.elements.get(spec.elementId) : spec.query ? findByQuery(state, before.pageId, before.ids, spec.query) : undefined;
   if (!el && spec.query && spec.source === "approved-scenario") {
-    // SPAs can show stale cached lists (Salesforce "Recent" missed a record created moments earlier): reload once.
+    // SPAs can show stale cached lists (a "Recent" list missing a record created moments earlier): reload once.
     await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     before = await snapshot(state, page, obsId);
     el = findByQuery(state, before.pageId, before.ids, spec.query);
@@ -147,7 +147,7 @@ export async function act(
     log(`    ⏸  ${spec.action} "${el.accessibleName}": closed shadow root`);
     return notRun(interaction.decisionReason);
   }
-  // Menu items in floating menus (PrimeNG and similar): generated ids change every time the menu opens, and the
+  // Menu items in floating menus (component libraries): generated ids change every time the menu opens, and the
   // menu closes on scroll, which Playwright's click does. Click the one visible item with this exact label in the page.
   const clickedInPage = spec.action === "click" && MENU_ROLES.includes(el.role) && !!el.accessibleName.trim() && el.framePath.length === 0
     && (await clickMenuItemInPage(page, el.role, el.accessibleName.trim(), state.config.ui.menuItemClickSelectors));
@@ -177,7 +177,7 @@ export async function act(
       await t.click({ timeout });
       await pickOption(page, value, timeout);
     } else if (spec.action === "lookup") {
-      // Search field. Salesforce lookups only search on focus + real keystrokes (fill() alone shows
+      // Search field. Some lookups only search on focus + real keystrokes (fill() alone shows
       // no suggestions; verified against a real org 2026-10-27), so click, clear, then type.
       await t.click({ timeout });
       await t.fill("", { timeout });
@@ -238,7 +238,7 @@ export async function act(
 /**
  * Pick a visible role=option by text. Preference: exact text, then "starts with", then "contains".
  * Helper rows such as 'Search "x"', 'Show more results', 'Add New Account' also contain the typed
- * text, so they are never chosen (the first Salesforce attempt would have clicked "Show more results").
+ * text, so they are never chosen (otherwise a first attempt could click "Show more results").
  */
 const HELPER_OPTION = /^(search|show more|show all|add new|new\s)/i;
 async function pickOption(page: PwPage, value: string, timeout: number): Promise<void> {

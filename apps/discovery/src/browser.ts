@@ -78,7 +78,7 @@ export async function checkSelectorsInFrame(frame: Frame, cands: Pick<SelectorCa
 /** Wait until network and DOM are quiet (bounded), so "after" snapshots are complete. */
 export async function settle(page: Page, busySelectors: string[] = []): Promise<void> {
   await page.waitForLoadState("domcontentloaded").catch(() => {});
-  // Apps with long-polling (e.g. Salesforce) never reach true network idle; the cap keeps us moving.
+  // Apps with long-polling never reach true network idle; the cap keeps us moving.
   await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
   if (busySelectors.length) {
     await page

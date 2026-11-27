@@ -6,7 +6,7 @@ import { LabelIndex, liveFieldLabel, scanDocument, visualLabel } from "../src/in
 const $ = (s: string) => document.querySelector(s)!;
 
 describe("visual label", () => {
-  it("reads the caption beside a calendar widget (PrimeNG-style wrapper, trigger button after the input)", () => {
+  it("reads the caption beside a calendar widget (component-library wrapper, trigger button after the input)", () => {
     document.body.innerHTML = `<form>
       <div class="field"><span class="lbl">Start Date *</span>
         <p-calendar><span class="p-calendar"><input id="d1" role="combobox" aria-haspopup="dialog"><button type="button">📅</button></span></p-calendar></div>
