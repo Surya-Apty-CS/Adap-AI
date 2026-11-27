@@ -156,3 +156,41 @@ describe("the field the user named, not a near miss", () => {
     expect(answerQuestion(props, "take me to the property types field", at("/settings")).navigate?.label).toBe("Property Types");
   });
 });
+
+describe("home, and pages named by all the question's words", () => {
+  it("'navigate me to home page', 'take me home', 'main page', 'dashboard' open the app's home, not a 'Home Phone' field", () => {
+    const withPhone = KnowledgePack.parse({ ...demo, fields: [...demo.fields, { label: "Home Phone", role: "textbox", pageTemplates: ["/contacts"] }] });
+    for (const q of ["navigate me to home page", "take me home", "go to the main page", "open the dashboard"])
+      expect(answerQuestion(withPhone, q, at("/settings")).navigate).toMatchObject({ targetTemplate: demo.homeTemplate, pageOnly: true });
+    expect(answerQuestion(withPhone, "where is the home phone", at("/settings")).navigate?.label).toBe("Home Phone");
+  });
+  it("a page whose words explain the whole question beats one named by part of it", () => {
+    const feed = KnowledgePack.parse({ ...demo, pages: [...demo.pages, page("/recent-activity", "Acme | Recent", ["See all recent activity"]), page("/activities", "Acme | Activities", ["Activities"])] });
+    expect(answerQuestion(feed, "take me to the recent activity", at("/settings")).navigate?.targetTemplate).toBe("/recent-activity");
+  });
+});
+
+describe("home and go-to, without taking other questions", () => {
+  it("a separate page called Dashboard is that page; 'take me home' is still home", () => {
+    const reports = KnowledgePack.parse({ ...demo, pages: [...demo.pages, page("/reports/dashboard", "Acme | Reports", ["Dashboard"])] });
+    expect(answerQuestion(reports, "open the dashboard", at("/settings")).navigate?.targetTemplate).toBe("/reports/dashboard");
+    expect(answerQuestion(reports, "take me home", at("/settings")).navigate?.targetTemplate).toBe(demo.homeTemplate);
+  });
+  it("'start', 'main', 'front' mean home only as a page: 'how do I get started' is not a trip home", () => {
+    expect(answerQuestion(demo, "how do I get started", at("/settings")).navigate?.targetTemplate).not.toBe(demo.homeTemplate);
+    expect(answerQuestion(demo, "go to the start page", at("/settings")).navigate?.targetTemplate).toBe(demo.homeTemplate);
+  });
+  it("already home: stays, with no path", () =>
+    expect(answerQuestion(demo, "take me home", at(demo.homeTemplate)).navigate).toMatchObject({ url: at(demo.homeTemplate), path: [] }));
+  it("'take me to create a new opportunity' still starts the create guide", () => {
+    for (const q of ["take me to create a new opportunity", "navigate to create an opportunity"]) {
+      const a = answerQuestion(demo, q, at("/settings"));
+      expect(a.matched?.processId).toBe("create-opportunity");
+      expect(a.canGuide).toBe(true);
+    }
+  });
+  it("'take me to Log Event' opens the page called Log Event, though 'log' starts a create guide elsewhere", () => {
+    const events = KnowledgePack.parse({ ...demo, pages: [...demo.pages, page("/events", "Acme | Events", ["Log Event"])] });
+    expect(answerQuestion(events, "take me to log event", at("/settings")).navigate).toMatchObject({ targetTemplate: "/events", pageOnly: true });
+  });
+});

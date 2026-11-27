@@ -5,8 +5,9 @@
 import type { Answer, KnowledgePack, Navigate } from "@adap/shared";
 import { matchDocs, type DocHit } from "./docs.js";
 import { matchIntent } from "./intent.js";
-import { findFieldNavigation, pageIsTheWholeQuestion, resolvePageNavigation } from "./fieldnav.js";
+import { findFieldNavigation, isHomeQuestion, pageIsTheWholeQuestion, resolvePageNavigation } from "./fieldnav.js";
 import { planWorkflow, templateOf } from "./plan.js";
+import { stem, tokens } from "./text.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
@@ -79,7 +80,18 @@ export function answerQuestion(pack: KnowledgePack, question: string, pageUrl?: 
   // (open its page directly and highlight it) → other document content → definitions.
   // A field named in full by a long label beats a process found only through a verb in the same words.
   const strongField = findFieldNavigation(pack, question, pageUrl).strong;
-  const processWanted = !strongField && intent.kind === "process" && intent.best?.verbHit && (!docs[0] || docs[0].kind === "field" || intent.best.score >= docs[0].score);
+  // "Take me to Log Event": a request to go somewhere, and a page is named by all its words: go there, even when
+  // a word also reads as a verb ("log").
+  const goTo = /\b(take me|go to|go back|navigate|bring me|jump to|head to|open the .* page)\b/i.test(question);
+  const namedPage = goTo ? resolvePageNavigation(pack, question, pageUrl) : null;
+  // Only when the verb that made a process match is part of the page's own name ("log" in "Log Event"):
+  // "take me to create a new opportunity" still starts the create guide.
+  const qt = new Set(tokens(question));
+  const hitVerbs = (intent.best?.process.verbs ?? []).map((v) => stem(v.toLowerCase())).filter((v) => qt.has(v));
+  const pageWordsOf = namedPage ? new Set(tokens(`${namedPage.label} ${namedPage.targetTitle}`)) : new Set<string>();
+  const goToPage = !!namedPage && !namedPage.message && (isHomeQuestion(question) || pageIsTheWholeQuestion(pack, question, namedPage))
+    && hitVerbs.every((v) => pageWordsOf.has(v));
+  const processWanted = !goToPage && !strongField && intent.kind === "process" && intent.best?.verbHit && (!docs[0] || docs[0].kind === "field" || intent.best.score >= docs[0].score);
   const checklistWanted = docs[0]?.kind === "checklist";
   // "What is an opportunity?" asks for a meaning, not a place: no jump (unless it also says where/open/take me).
   const definitionOnly = intent.kind === "define" && !/\b(where|open|take|go to|show|find|highlight)\b/i.test(question);
@@ -88,7 +100,7 @@ export function answerQuestion(pack: KnowledgePack, question: string, pageUrl?: 
     // trying single fields (a field named "Invoice" is not what a create question wants).
     const pageNav = resolvePageNavigation(pack, question, pageUrl);
     // A page named by all the question's words ("the invoices page", "payments") is the page, not a field.
-    const wholePage = !!pageNav && !pageNav.message && pageIsTheWholeQuestion(pack, question, pageNav);
+    const wholePage = !!pageNav && !pageNav.message && (isHomeQuestion(question) || pageIsTheWholeQuestion(pack, question, pageNav));
     const fieldNav = pageNav?.message || wholePage ? null : findFieldNavigation(pack, question, pageUrl);
     const nav = (pageNav?.message ? pageNav : null) ?? fieldNav?.best ?? (fieldNav?.choices.length ? null : pageNav);
     // Several fields fit about equally: offer them (each opens its page), no guessing.

@@ -32,6 +32,9 @@ const SYNONYMS: string[][] = [["phone", "telephone", "mobile", "cell"], ["email"
   ["qty", "quantity"], ["amt", "amount"], ["desc", "description"], ["no", "number", "num", "nr"], ["dob", "birthday", "birthdate"],
   ["note", "comment", "remark"], ["address", "addr"], ["company", "organization", "organisation"]];
 const CREATE = /\b(new|create|add|make|start)\b/i;
+/** Words for an app's home page, whatever the app calls it. "home"/"dashboard" alone; "main", "start"… only with "page". */
+const HOME_WORDS = new Set(["home", "homepage", "dashboard", "dashboards"].map((w) => tokens(w, true)[0] ?? w));
+const HOME_PAGE_WORDS = new Set(["main", "start", "landing", "front"].map((w) => tokens(w, true)[0] ?? w));
 const NEW_FORM = /\/(new|create|add)$/i;
 
 type Revealer = NonNullable<Navigate["reveal"]>;
@@ -344,6 +347,14 @@ function objectName(question: string, ctx: Set<string>, allPageWords: Set<string
   return out.length ? out.join(" ") : null;
 }
 
+/** "Take me home", "go to the main page", "open the dashboard": the app's home page, whatever it is called there. */
+export function isHomeQuestion(question: string): boolean {
+  const own = tokens(question).filter((t) => !NAV_WORDS.has(t) && !["page", "screen", "back", "my"].includes(t));
+  // "how do I get started" is not about a page: start/main/front/landing mean home only as "… page"/"… screen".
+  const saysPage = /\b(page|screen)\b/i.test(question);
+  return own.length > 0 && own.every((t) => HOME_WORDS.has(t) || (saysPage && HOME_PAGE_WORDS.has(t)));
+}
+
 /**
  * The page named by the question explains all its words ("take me to the invoices page", "payments",
  * "the opportunities list"): the page is meant, not a field that shares a word with it. A question that says
@@ -366,6 +377,21 @@ export function pageIsTheWholeQuestion(pack: KnowledgePack, question: string, na
  */
 export function resolvePageNavigation(pack: KnowledgePack, question: string, pageUrl?: string): Navigate | null {
   const q = new Set(tokens(question));
+  // A page the question names exactly ("Dashboard" under Reports, not the home page) is that page, not home.
+  const ownWords = [...q].filter((t) => !NAV_WORDS.has(t) && !["page", "screen", "back", "my"].includes(t));
+  const namedExactly = pack.pages.some((p) => p.template !== pack.homeTemplate && !p.template.includes("{")
+    && p.names.some((n) => { const nt = new Set(tokens(n)); return nt.size === ownWords.length && ownWords.every((t) => nt.has(t)); }));
+  if (!namedExactly && isHomeQuestion(question)) {
+    const home = pack.pages.find((p) => p.template === pack.homeTemplate);
+    const here = templateOf(pack, pageUrl);
+    const edges = route(pack, here ?? pack.homeTemplate, pack.homeTemplate) ?? [];
+    return {
+      label: home?.names[0] ?? "Home", targetTemplate: pack.homeTemplate, targetTitle: home?.names[0] ?? pageTitle(pack, pack.homeTemplate),
+      url: here === pack.homeTemplate ? (pageUrl ?? null) : new URL(pack.homeTemplate, pack.origin).href,
+      path: edges.map((e) => (e.kind === "choice" ? "pick a record" : e.inNavigation ? `${e.label} (navigation bar)` : e.label)),
+      alsoOn: [], pageOnly: true, ...(here ? { fromTitle: pageTitle(pack, here) } : {}),
+    };
+  }
   let best = 0;
   let hits: { page: KnowledgePack["pages"][number]; name: string }[] = [];
   const createIntent = CREATE.test(question);
@@ -376,6 +402,18 @@ export function resolvePageNavigation(pack: KnowledgePack, question: string, pag
       const t = tokens(name);
       if (!t.length || !t.every((x) => q.has(x))) continue;
       if (t.length > best) { best = t.length; hits = [{ page, name }]; } else if (t.length === best && !hits.some((h) => h.page === page)) hits.push({ page, name });
+    }
+  }
+  // A name explains only some of the question's words ("recent activity" names Activities only partly): a page
+  // whose words explain all of them is the one meant ("See all recent activity").
+  if (hits.length) {
+    const words = new Words(pack);
+    const core = [...q].filter((t) => !NAV_WORDS.has(t));
+    const pws = pageWords(pack);
+    const explains = (t: string) => contextHits(core, [...(pws.get(t) ?? []), ...pack.pages.find((p) => p.template === t)!.names.flatMap((n) => tokens(n))], words).size === core.length;
+    if (core.length && !hits.some((h) => explains(h.page.template))) {
+      const all = pack.pages.filter((p) => !p.template.includes("{") && !NEW_FORM.test(p.template) && explains(p.template));
+      if (all.length === 1) hits = [{ page: all[0]!, name: all[0]!.names[0] ?? titleCase(core.join(" ")) }];
     }
   }
   if (!hits.length) {

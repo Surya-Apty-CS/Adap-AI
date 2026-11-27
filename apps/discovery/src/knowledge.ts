@@ -175,16 +175,30 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
 
   // Page names (what users call a page) from the links that lead to it, most used first; then its heading.
   // Record pages ({id}) are named by their title: links to them carry record names ("Acme renewal") or actions.
-  const GENERIC_NAV = /^(home|back|next|previous|more|menu|view|open|details|link|click here|cancel|close|save|edit|done|\d+\+?)$/i;
+  const GENERIC_NAV = /^(home|back|next|previous|more|menu|view|open|details|link|click here|cancel|close|save|edit|done|new|add|\d+\+?)$/i;
+  // Words on many pages name none of them: a help widget's heading, an empty-list message, the app's own name.
+  const shared = (xs: string[]) => { const n = new Map<string, number>(); for (const x of xs) n.set(x.toLowerCase(), (n.get(x.toLowerCase()) ?? 0) + 1); return (x: string) => (n.get(x.toLowerCase()) ?? 0) >= 3; };
+  const headingShared = shared(appPages.flatMap((p) => [...new Set(p.headings.map((h) => h.trim()))]));
+  // The part of the tab title that says which page this is ("Acme | Dashboard" → "Dashboard").
+  const titleTail = (t: string) => t.split(/\s+[|–—]\s+/).map((x) => x.trim()).filter(Boolean).at(-1) ?? "";
+  const tailShared = shared(appPages.map((p) => titleTail(p.title)));
   for (const pg of pages) {
     const counts = new Map<string, number>();
     for (const e of nav) if (e.to === pg.template && e.kind === "link" && e.label.trim() && e.label.length <= 40 && !GENERIC_NAV.test(e.label.trim())) counts.set(e.label.trim(), (counts.get(e.label.trim()) ?? 0) + 1);
     const src = appPages.find((p) => p.urlTemplate === pg.template)!;
-    const heading = src.headings[0];
-    pg.names = pg.template.includes("{") ? [] : [...new Set([...[...counts].sort((a, b) => b[1] - a[1]).map(([n]) => n), ...(heading ? [heading] : [])])].slice(0, 4);
+    const heading = src.headings.map((h) => h.trim()).find((h) => h && h.length <= 40 && !headingShared(h));
+    const tail = titleTail(src.title);
+    const fromTitle = tail && tail !== src.title.trim() && !tailShared(tail) ? [tail] : [];
+    pg.names = pg.template.includes("{") ? [] : [...new Set([...[...counts].sort((a, b) => b[1] - a[1]).map(([n]) => n), ...fromTitle, ...(heading ? [heading] : [])])].slice(0, 4);
+    // No purpose from the catalog: say at least what the page is, in its own name rather than the raw tab title.
+    if (!cat.pagePurposes[pg.template]) pg.purpose = `The "${pg.names[0] ?? fromTitle[0] ?? src.title}" page.`;
     pg.openers = src.elementIds.map((id) => el.get(id)!).filter((e) => e && e.role === "button" && e.framePath.length === 0 && e.state.visible && isFormOpener(e.accessibleName) && refOf(e).selectors.length)
       .slice(0, 3).map((e) => ({ label: e.accessibleName.trim(), element: refOf(e) }));
   }
+
+  // A page's other names never take another page's main name ("Log Event" is the list; its form is "Add Event").
+  const mains = new Map(pages.filter((p) => p.names[0]).map((p) => [p.names[0]!.toLowerCase(), p.template]));
+  for (const pg of pages) pg.names = pg.names.filter((n, i) => i === 0 || (mains.get(n.toLowerCase()) ?? pg.template) === pg.template);
 
   // ------------------------------------------------ processes
   const scenarioPurpose = new Map(config.scenarios.map((s) => [s.id, s.purpose]));
@@ -362,12 +376,34 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
     const ref = refOf(opener);
     for (const id of o.newlyVisibleElementIds) if (!revealer.has(id)) revealer.set(id, { page, label, role: opener.role, ...(ref.selectors.length ? { element: ref } : {}) });
   }
+  // Not fields a user asks for: text-editor toolbar buttons ("Bold (Ctrl+B)"), and record values shown as controls
+  // ("Invoice #1042", "Ticket #58 - Repair": a number with # or a long ID; a date such as "November 08 - 14").
+  const NOT_A_FIELD = /\((ctrl|alt|shift|cmd|⌘)[+\w ]*\)|#\s?[A-Z-]*\d{2,}|\d{5,}|\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.? \d{1,2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/i;
+  // Entries of a list (recent items, search results): three or more buttons/links on one page named by their own
+  // text, with the same surroundings and names that look like records. They are records, not fields.
+  const listItem = new Set<string>();
+  {
+    const groups = new Map<string, string[]>();
+    for (const e of run.elements) {
+      if (e.nameSource !== "content" || !["button", "link"].includes(e.role)) continue; // tabs are places, not records
+      const k = `${e.pageId}|${e.role}|${e.tag}|${e.context.ancestors.slice(0, 4).map((a) => `${a.tag}.${a.role ?? ""}`).join(">")}`;
+      (groups.get(k) ?? groups.set(k, []).get(k)!).push(e.id);
+    }
+    for (const ids of groups.values()) {
+      const names = [...new Set(ids.map((id) => el.get(id)!.accessibleName.trim()))];
+      if (names.length < 3) continue;
+      // A toolbar ("Print", "Email", "Complete") repeats too: records carry numbers (at least half of them do) or are long.
+      const lengths = names.map((n) => n.length).sort((a, b) => a - b);
+      if (names.filter((n) => /\d/.test(n)).length * 2 >= names.length || lengths[Math.floor(lengths.length / 2)]! >= 18) ids.forEach((id) => listItem.add(id));
+    }
+  }
   const fieldMap = new Map<string, { label: string; role: string; pages: Set<string>; element?: ElementRef; revealedBy: Map<string, { page: string; label: string; role: string; element?: ElementRef }> }>();
   for (const e of run.elements) {
     const name = fieldLabel(e);
     if (isPlaceholderName(name)) continue; // "Select One" names nothing a user would ask for
     const t = tplOf(e.pageId);
     if (!t?.startsWith("/") || !fieldRoles.has(e.role) || !name || name.length > 60 || GENERIC.test(name) || inNav(e)) continue;
+    if (NOT_A_FIELD.test(name) || !/\p{L}{2}/u.test(name) || listItem.has(e.id)) continue;
     const key = `${e.role}|${name.toLowerCase()}`;
     // Visible on arrival, or revealed by a tab/section click on the same page. A field inside a closed
     // dialog (no known revealer) can't be highlighted on arrival, so it isn't indexed.
