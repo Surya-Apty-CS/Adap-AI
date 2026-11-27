@@ -34,6 +34,17 @@ details{padding:4px 14px 10px;background:var(--card);color:var(--muted);font-siz
 .item input{margin-top:3px}.item .note{color:var(--muted);font-size:12px}
 .badge{font-size:11px;border-radius:8px;padding:0 6px;background:#b42318;color:#fff;margin-left:4px}
 .onlyif{color:var(--warn);font-size:12px}
+.mic{width:36px;padding:0;display:grid;place-items:center;flex:none}
+.mic svg{width:18px;height:18px;fill:currentColor}
+.mic[aria-pressed=true]{background:#d92d20;border-color:#d92d20;color:#fff;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(217,45,32,.45)}50%{box-shadow:0 0 0 6px rgba(217,45,32,0)}}
+@media (prefers-reduced-motion:reduce){.mic[aria-pressed=true]{animation:none}}
+.mic[hidden]{display:none}
+#voice-status{display:flex;align-items:center;gap:8px;padding:6px 14px 0;background:var(--card);font-size:12px;color:var(--muted)}
+#voice-status[hidden]{display:none}
+#voice-status .live{color:#d92d20;font-weight:600}
+@media (prefers-color-scheme:dark){#voice-status .live{color:#ffb4ab}}
+#voice-status button{padding:2px 8px;font-size:12px;margin-left:auto}
 .linkbtn{border:none;background:none;color:var(--accent);padding:0 2px;font-size:12px;cursor:pointer}
 </style>
 </head>
@@ -42,9 +53,13 @@ details{padding:4px 14px 10px;background:var(--card);color:var(--muted);font-siz
 <main id="log" aria-live="polite"></main>
 <section id="checklist" hidden></section>
 <section id="guide" hidden></section>
-<form id="ask"><input id="q" placeholder="e.g. How do I create an opportunity?" autocomplete="off" aria-label="Your question"><button class="primary">Ask</button></form>
+<div id="voice-status" role="status" aria-live="polite" hidden><span id="voice-text"></span><button type="button" id="voice-quiet" hidden>Stop speaking</button></div>
+<form id="ask"><input id="q" placeholder="e.g. How do I create an opportunity?" autocomplete="off" aria-label="Your question">
+<button type="button" class="mic" id="mic" aria-pressed="false" aria-label="Ask by voice" title="Ask by voice" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
+<button class="primary">Ask</button></form>
 <details><summary>Settings</summary>
 <label>Answer server URL<input id="server" placeholder="http://localhost:4500"></label>
+<label style="display:block;margin-top:6px"><input id="speak-answers" type="checkbox" style="width:auto;margin:0 6px 0 0" checked>Read answers to spoken questions aloud</label>
 <label style="display:block;margin-top:6px">API key<input id="apikey" type="password" placeholder="adap_… (from pnpm db create-key)" autocomplete="off"></label>
 </details>
 <script src="sidepanel.js"></script>

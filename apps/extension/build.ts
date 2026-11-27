@@ -21,6 +21,7 @@ export async function buildExtension(extraOrigins: string[] = []): Promise<strin
     build({ ...common, entryPoints: [`${EXT_DIR}src/background.ts`], outfile: `${DIST}background.js`, format: "esm" }),
     build({ ...common, entryPoints: [`${EXT_DIR}src/content.ts`], outfile: `${DIST}content.js`, format: "iife" }),
     build({ ...common, entryPoints: [`${EXT_DIR}src/sidepanel.ts`], outfile: `${DIST}sidepanel.js`, format: "iife" }),
+    build({ ...common, entryPoints: [`${EXT_DIR}src/mic.ts`], outfile: `${DIST}mic.js`, format: "iife" }),
   ]);
   const manifest = JSON.parse(readFileSync(`${EXT_DIR}src/manifest.json`, "utf8"));
   const extra = [...new Set(extraOrigins.map((o) => `${new URL(o).origin}/*`))];
@@ -28,6 +29,7 @@ export async function buildExtension(extraOrigins: string[] = []): Promise<strin
   manifest.content_scripts[0].matches = [...manifest.content_scripts[0].matches, ...extra];
   writeFileSync(`${DIST}manifest.json`, JSON.stringify(manifest, null, 2));
   copyFileSync(`${EXT_DIR}src/sidepanel.html`, `${DIST}sidepanel.html`);
+  copyFileSync(`${EXT_DIR}src/mic.html`, `${DIST}mic.html`);
   return DIST;
 }
 

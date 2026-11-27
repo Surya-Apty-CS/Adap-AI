@@ -1268,3 +1268,50 @@ The owner then asked for every balloon to look at its surroundings before placin
 **Alternatives considered:**
 - Ringing the option itself instead of the list: rejected, because the owner asked for the list so the card never covers the other options. The option's mark and the aimed arrow solve "which one".
 - A layout heuristic for menus made of bare links (no roles, no `<li>`): not added. The owner chose the placement check instead, which keeps the card off neighbouring options in any layout.
+
+
+---
+
+## 2026-11-27 — Voice mode in the side panel's search bar
+
+**Why:** the owner asked for a proper voice mode in the search bar, for a better user experience.
+
+**What:**
+- **Microphone button** in the question bar (`sidepanel.html`, `voice.ts`):
+  - pressing it listens for one question, and the words appear in the box while the user speaks;
+  - the question is sent when they pause;
+  - it pulses red while listening (no animation under reduced motion);
+  - pressing it again, or Esc, stops it;
+  - it is hidden in browsers without speech recognition.
+- **Where speech is processed:** on the computer when Chrome offers on-device recognition for the user's language (`processLocally`; a downloadable model is fetched for next time). Otherwise Chrome's online speech service. The status line says which, so nobody is surprised.
+- **Answers read aloud:** answers to spoken questions are read aloud, preferring the computer's own voices (the browser's default voice when none matches): the explanation, then the steps, numbered (the first six; "and N more on screen" beyond that). Then what to do next: "Say guide me…", "I'm opening Close Date for you", or "Which one do you mean…". Typed questions stay silent. A setting turns reading off, and "Stop speaking" or Esc silences it.
+- **Voice commands**, recognised only when they are the whole utterance:
+  - **On the last answer:** "guide me", "show me", "take me there".
+  - **On the running guide:** "skip step", "stop the guide".
+  - **On the speech:** "read that again", "stop".
+  - Everything else is asked as a question. "how do I stop a recurring invoice" stays a question.
+- **Microphone permission:** Chrome can't show the microphone prompt inside a side panel. The first time, a small extension page (`mic.html` and `mic.ts`) opens, asks once and closes. The permission belongs to the extension, so the panel can listen from then on. The page releases the microphone at once; nothing is recorded.
+
+**Verification:**
+- Unit tests for command matching and read-aloud text (`apps/extension/test/voice.test.ts`).
+- A browser check of the real side panel page (12 checks), with a scripted recogniser and a recording speech synthesis:
+  - interim words appear in the box;
+  - "on this computer" is shown;
+  - the spoken question is asked;
+  - the answer is read with the next-step hint;
+  - "guide me" starts the guide and asks no new question;
+  - typed questions stay silent;
+  - a microphone that isn't allowed opens the permission tab;
+  - Esc stops listening.
+- Typecheck clean. Not checkable headless: real microphone input and Chrome's permission prompt. Those need one manual try with the loaded extension.
+- A review round fixed races and speech issues, each with a unit test (a fake recognizer whose on-device check can be held):
+  - **Per-session words:** each listening session keeps its own words, so a stop and a quick restart can't lose or swap a question.
+  - **Late ends:** an old recognizer's late end no longer resets a new session.
+  - **Starting state:** the mic counts as listening while the on-device check runs, so a second press or Esc during start-up cancels it instead of starting two recognizers.
+  - **Finished questions:** a final result ends the session at once. An answer that arrives while the user is asking the next question isn't read aloud, because the microphone would hear it.
+  - **Stale speech:** a cancelled utterance's late error no longer ends the next one, and "read that again" goes through the normal speech path.
+  - **Dark mode and screen readers:** "Listening…" has a readable dark-mode colour, and the mic button keeps one label (aria-pressed carries the state).
+
+**Alternatives considered:**
+- Continuous hands-free listening: rejected. It is always on and easy to trigger by accident; push-to-talk is clearer about when the microphone listens.
+- Sending audio to the answer server (a server-side speech model): rejected for now. It would need a new service and would move voice data to our server. The browser's recognition is local where available.

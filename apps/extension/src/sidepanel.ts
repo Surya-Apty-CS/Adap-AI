@@ -1,6 +1,7 @@
 /** Side panel: the chat. Shows the three-part answer and, during a guide, live progress. */
 import type { Answer, AppContent, Checklist, Navigate } from "@adap/shared";
 import type { FromBackground, GuideSession, ToBackground } from "./messages.js";
+import { Speaker, speakable, VoiceInput, voiceCommand, voiceSupported, type VoiceCommand } from "./voice.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = $("log"), guide = $("guide"), where = $("where"), checklistEl = $("checklist");
@@ -28,7 +29,7 @@ function bubble(cls: string, html: string): HTMLElement {
   return d;
 }
 
-function renderAnswer(a: Answer): void {
+function renderAnswer(a: Answer): HTMLElement {
   const d = bubble("a", `
     <h4>About this</h4><p style="margin:0">${md(a.explanation.text)}</p>
     ${a.steps.length ? `<h4>${a.matched ? `Steps: ${esc(a.matched.title)}` : "Next"}</h4><ol>${a.steps.map((s) => `<li>${md(s)}</li>`).join("")}</ol>` : ""}
@@ -60,6 +61,7 @@ function renderAnswer(a: Answer): void {
     if (!r?.ok) bubble("a", `<span class="msg">${esc(r?.error ?? "Couldn't start the guide.")}</span>`);
     else renderGuide(r.session ?? null);
   }));
+  return d;
 }
 
 /**
@@ -177,18 +179,117 @@ function renderChecklist(): void {
   checklistEl.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); void showMe({ type: "docs:show", tabId, anchorLabel: b.dataset.show! }, b.dataset.show!); }));
 }
 
-$<HTMLFormElement>("ask").addEventListener("submit", async (e) => {
+/** The last answer's bubble: what voice commands ("guide me", "show me") act on. */
+let lastAnswer: HTMLElement | null = null;
+
+async function ask(question: string, spoken = false): Promise<void> {
+  bubble("q", esc(question));
+  await refreshTab();
+  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question });
+  if (r?.ok && r.answer) {
+    lastAnswer = renderAnswer(r.answer);
+    // Not while the user is already asking the next question: the microphone would hear the answer.
+    if (spoken && !voice.listening) speakAnswer(r.answer);
+  } else {
+    const msg = r?.error ?? "No answer. Is the answer server running?";
+    bubble("a", `<span class="msg">${esc(msg)}</span>`);
+    if (spoken && !voice.listening) say(msg);
+  }
+}
+
+$<HTMLFormElement>("ask").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>("q");
   const question = input.value.trim();
   if (!question) return;
   input.value = "";
-  bubble("q", esc(question));
-  await refreshTab();
-  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question });
-  if (r?.ok && r.answer) renderAnswer(r.answer);
-  else bubble("a", `<span class="msg">${esc(r?.error ?? "No answer. Is the answer server running?")}</span>`);
+  void ask(question);
 });
+
+// ------------------------------------------------------------------ voice mode
+const mic = $<HTMLButtonElement>("mic"), voiceStatus = $("voice-status"), voiceText = $("voice-text"), quiet = $<HTMLButtonElement>("voice-quiet");
+const speakToggle = $<HTMLInputElement>("speak-answers");
+const voice = new VoiceInput(), speaker = new Speaker();
+let readAloud = true;
+void chrome.storage.local.get("speakAnswers").then((v) => { readAloud = v.speakAnswers !== false; speakToggle.checked = readAloud; });
+speakToggle.addEventListener("change", () => { readAloud = speakToggle.checked; void chrome.storage.local.set({ speakAnswers: readAloud }); if (!readAloud) stopSpeaking(); });
+
+function status(html: string | null): void {
+  voiceStatus.hidden = html === null && quiet.hidden;
+  voiceText.innerHTML = html ?? "";
+}
+function say(text: string): void {
+  if (!readAloud) return;
+  quiet.hidden = false; voiceStatus.hidden = false;
+  speaker.say(text, undefined, () => { quiet.hidden = true; if (!voice.listening && !voiceText.textContent) voiceStatus.hidden = true; });
+}
+function stopSpeaking(): void { speaker.cancel(); quiet.hidden = true; if (!voice.listening && !voiceText.textContent) voiceStatus.hidden = true; }
+quiet.addEventListener("click", stopSpeaking);
+
+function speakAnswer(a: Answer): void {
+  const hints: string[] = [];
+  if (a.navigate) hints.push(a.navigate.record && !a.navigate.url ? `Tell me which ${a.navigate.record.object}, or pick it from the list.` : `I'm opening ${a.navigate.label} for you.`);
+  else if (a.navigateChoices?.length) hints.push(`Which one do you mean: ${a.navigateChoices.map((n) => n.label).join(", or ")}?`);
+  if (a.canGuide && a.matched) hints.push("Say guide me, and I'll walk you through it.");
+  say(`${speakable(a.explanation.text, a.steps, a.matched?.title)} ${hints.join(" ")}`.trim());
+}
+
+/** A spoken command on the last answer or the running guide; false when it doesn't apply (then it's a question). */
+function runCommand(c: VoiceCommand): boolean {
+  const click = (root: ParentNode | null, sel: string) => { const b = root?.querySelector<HTMLButtonElement>(sel); if (!b) return false; b.click(); return true; };
+  switch (c) {
+    case "stop": stopSpeaking(); return true;
+    case "repeat": if (!readAloud || !speaker.lastText) return false; say(speaker.lastText); return true;
+    case "guide": return click(lastAnswer, "[data-guide]");
+    case "show": return click(lastAnswer, "[data-tip], [data-show], [data-nav-again]");
+    case "go": return click(guide, "#goto") || click(lastAnswer, "[data-nav-again]");
+    case "skip": return click(guide, "#skip");
+    case "stop-guide": return click(guide, "#stop");
+  }
+}
+
+function setListening(on: boolean): void {
+  mic.setAttribute("aria-pressed", String(on)); // the label stays "Ask by voice": pressed says it's listening
+  mic.title = on ? "Stop listening (Esc)" : "Ask by voice";
+}
+
+async function listen(): Promise<void> {
+  if (voice.listening) { voice.stop(); return; }
+  stopSpeaking();
+  const input = $<HTMLInputElement>("q");
+  const before = input.value;
+  setListening(true);
+  status(`<span class="live">● Listening…</span> speak your question`);
+  await voice.start({
+    interim: (t) => { input.value = t; },
+    final: (t) => {
+      input.value = "";
+      const c = voiceCommand(t);
+      if (c && runCommand(c)) { status(`Heard “${esc(t)}”`); setTimeout(() => { if (!voice.listening) status(null); }, 1500); return; }
+      status(null);
+      void ask(t, true);
+    },
+    ended: () => { setListening(false); if (!input.value && before) input.value = before; if (voiceText.querySelector(".live")) status(null); },
+    error: (msg, needsPermission) => {
+      if (needsPermission) {
+        status(`${esc(msg)} A tab opens to ask once.`);
+        void chrome.tabs.create({ url: chrome.runtime.getURL("mic.html") });
+      } else status(esc(msg));
+    },
+  });
+  // Where the words are processed, so nobody is surprised.
+  if (voice.listening) status(`<span class="live">● Listening…</span> ${voice.mode === "device" ? "on this computer" : "using Chrome's online speech service"}`);
+}
+
+if (voiceSupported()) {
+  mic.hidden = false;
+  mic.addEventListener("click", () => void listen());
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (voice.listening) { voice.stop(); e.preventDefault(); } else if (speaker.speaking) { stopSpeaking(); e.preventDefault(); }
+  });
+}
+chrome.runtime.onMessage.addListener((m: { type?: string }) => { if (m?.type === "voice:mic-allowed") status("Microphone allowed. Press the microphone and ask your question."); });
 
 chrome.runtime.onMessage.addListener((m: FromBackground) => { if (m.type === "guide:update" && m.tabId === tabId) renderGuide(m.session); });
 chrome.tabs.onActivated.addListener(() => void refreshTab());
