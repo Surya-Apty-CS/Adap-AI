@@ -1201,3 +1201,70 @@ Knowledge v15 (42 pages, no `/error`). Typecheck clean; unit 213/213 (+1 test fo
 - Unit: 3 new tests on a synthetic properties page (near miss, "Field Name" column, page by name); 219/219. e2e 28/28 (extension 18, discovery 10).
 
 **Alternatives considered:** dropping filler words from matching entirely (rejected: labels like "Search help" consist of them; weighting them low does the job); asking the AI to pick the field every time (the deterministic pass is free and now right in most cases; the AI step still handles what it can't).
+
+
+---
+
+## 2026-11-27 — Quick menu (+ in the sidebar): guides for its tasks; any-page guides keep their selectors
+
+**Why:** the owner reported that the tasks in the sidebar's quick menu couldn't be answered or guided. Discovery had opened some of those forms through other buttons, but never the + itself, which has no accessible name. Appointment, Task and Milestone had only discovered, unreviewed guides. "New Email" was answered with the add-an-activity-to-a-record guide. The issue guide started from the dashboard's New button and skipped choosing New Issue. Most fields in these forms have no accessible name.
+
+**What:**
+- A live probe (local script, not in the repository) opened each quick-menu form on the sandbox and cancelled it. It never saved and never applied payment selections. It read each field's label with the extension's own `liveFieldLabel`, then matched the fields to the discovered elements in order.
+- Story data (database, approved):
+  - Create an appointment, Create a task, Send an email and Create a milestone;
+  - Create an issue reworked to start from the quick menu.
+  Each starts on any page with **+** (stored selectors: the sidebar link holding the add icon, by structure rather than the build-hashed attribute), then the menu item, then the form's fields by their discovered elements, ending at Save or Send. 11 reviewed labels were added for unnamed fields (Attendees, Start/End/Due Date, Assigned To/Cc, Category, Date) as knowledge v16.
+- `applyStories`: a story also replaces the discovered guide named `discovered-<story id>`.
+- **Bug fix (`planWorkflow`):** guides that start on any page (`*`) dropped each step's element (selectors) and `expect`. Steps with an unnamed control could not be found at all, and the filter/sort guides relied on label search only. Both are now kept. Test added.
+
+**Verification:** live with the real extension, Save/Send never clicked:
+- appointment 9/9, task 10/10, milestone 8/8 and issue 10/10 steps found;
+- email 7/7 plus one text-only step.
+
+Questions such as "schedule a meeting", "assign a task to someone", "new email" and "how do I add a milestone" match the right guide, starting with the + from any page. Unit 220/220; e2e 28/28.
+
+**Limits:** "New Misc. Invoice" is in the menu's markup but takes no space for this user (probably a permission), so it was not opened. New Payment and New Credit Memo open "Select Payment Account" and are answered by the existing payment guide, which starts from the Payments list. New Contact, New Property and New Purchase open the same forms as their list pages' New buttons, so their guides go through the list.
+
+
+---
+
+## 2026-11-27 — Balloon placement prefers empty space; dropdown and footer fixes from the live walk
+
+**Why:** the live walk of the quick-menu forms showed two problems.
+- A menu-item step rang the whole menu, and the arrow pointed at the menu's middle item, not the one to choose.
+- A dialog footer's Save was ringed together with its footer row: a regression from the role-free dropdown rule, which took any floating box of buttons for a dropdown.
+
+The owner then asked for every balloon to look at its surroundings before placing the card: empty space first, else space without actionable elements, else the default position.
+
+**What:**
+- `listAnchor`: lists without ARIA roles are recognised only when the target sits in an `<li>` of the nearest floating box. That box decides: one without the target's list entry (a dialog footer, a toolbar, a flyout of buttons inside a menu entry, a dialog rendered inside a list row) leaves the button exact.
+- The chosen option is marked more strongly: a tinted fill and a thicker outline, text still readable. The card lines up with it and the arrow points at it, using only the part of the option visible in the list.
+- Card placement (`overlay.ts`, `crowding`):
+  - **Candidates:** 8 spots, each side in two alignments, in the default order (fields and options: beside first; others: below first).
+  - **Sampling:** each spot that fits is sampled with 12 hit-tests. A point is actionable when it lands on a control (links, buttons, fields, labels, options, tabs, elements with click handlers), busy when it lands on content (its own text, images, cells, list entries, small boxes), and empty on the page or a large background panel.
+  - **Choice:** the first empty spot; else the spot with nothing actionable and the least content; else the default order.
+  - **Cost and stability:** re-checked every 400 ms, not every frame. The current spot is kept while it is as good as the best, so the card doesn't jump between equal spots.
+  - **Fallback:** when no spot fits at all, the existing corner fallback.
+- Unit tests for `listAnchor` (jsdom with stubbed boxes): menu roles, role-free lists, an ordinary page list, navigation, a footer Save in a library button wrapper, a dialog inside a list row, a flyout inside a menu entry.
+
+**Verification:**
+- Browser checks:
+  - placement: an empty side beats a busy default side; a text-only side beats sides with buttons; all sides actionable gives the default; nothing around gives the default;
+  - dropdowns: 27 cases, including a scrolled-out option and the reviewer's two layouts;
+  - fields: 14 cases;
+  - an unknown popup panel is avoided even without a profile, because it counts as busy.
+- Extension e2e 18/18; unit 224/224; typecheck clean.
+- A review round found the two must-fix items above (nearest floating box; aim clipped to the visible part); both are fixed and covered.
+- A second review round found placement issues, all fixed:
+  - **Must fix:** the card jumped while the page scrolled over text and gaps (14 jumps in 6 s). Now a chosen spot is kept while it fits and covers nothing actionable; a new target is ranked afresh.
+  - A large clickable container (a page-wide click handler, a big label or tile) made every spot "actionable". Now only real controls (fields, buttons, links) count at any size; larger containers are background.
+  - Iframes count as content, so the card is never placed over an embedded editor.
+  - Below a field (where its dropdown or calendar opens) is never chosen as free space, only as the default.
+  - A hit on a modal's backdrop counts as empty.
+  - The placement browser check now uses a fresh page per scenario. It adds a page-wide click wrapper, iframes, a field with a busy right side, and 6 s of scrolling (0 jumps).
+- A final review round: a large rich-text editor (contenteditable or a textbox role) is actionable even when the hit lands on a paragraph inside it; it was being taken for background. The placement check adds a filled and an empty editor; unit tests add a nested submenu and a target in a shadow root.
+
+**Alternatives considered:**
+- Ringing the option itself instead of the list: rejected, because the owner asked for the list so the card never covers the other options. The option's mark and the aimed arrow solve "which one".
+- A layout heuristic for menus made of bare links (no roles, no `<li>`): not added. The owner chose the placement check instead, which keeps the card off neighbouring options in any layout.

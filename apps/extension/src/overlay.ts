@@ -18,7 +18,7 @@ import { composedParent, fieldAnchor, listAnchor } from "@adap/dom-engine";
 const STYLE = `
 :host { all: initial; }
 .ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); transition: top .12s ease, left .12s ease, width .12s ease, height .12s ease, box-shadow .2s ease; z-index: 2147483646; }
-.mark { position: fixed; pointer-events: none; border: 2px solid #2f6fed; border-radius: 4px; z-index: 2147483646; }
+.mark { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 4px; background: rgba(47,111,237,.12); box-shadow: 0 0 0 3px rgba(47,111,237,.3); z-index: 2147483646; }
 .mark[hidden] { display: none; }
 .card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
 .card.warn { border-color: #d97706; }
@@ -171,6 +171,55 @@ function inView(el: Element): boolean {
   return b.bottom - b.top >= needH && b.right - b.left >= needW;
 }
 
+/** Things a user acts on: a card over them would hide or block them. */
+const ACTIONABLE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,label,[contenteditable=""],[contenteditable=true],[onclick],'
+  + "[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[role=treeitem]";
+
+/** Editable controls: what the user types into, reached through the text inside them. */
+const EDITOR = 'textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]';
+/** Controls in their own right, whatever their size. */
+const CONTROL = 'input:not([type=hidden]),select,textarea,button,a[href],[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox],[role=searchbox],[role=slider],[role=button],[role=link]';
+
+/**
+ * What a card at `b` would cover: a 4×3 grid of hit-tests (our own balloons skipped, shadow roots entered).
+ * A point is actionable when the app element there is (or is inside) a control, busy when it is content
+ * (has its own text, is an image/cell/list entry, or is a box not much larger than the card), and empty
+ * when it is the page or a large background panel.
+ */
+function crowding(b: Box): { actionable: number; busy: number } {
+  const w = b.right - b.left, h = b.bottom - b.top, area = w * h;
+  let actionable = 0, busy = 0;
+  for (let i = 0; i < 12; i++) {
+    const x = b.left + (w * ((i % 4) + 0.5)) / 4, y = b.top + (h * (Math.floor(i / 4) + 0.5)) / 3;
+    let stack: Element[] = [];
+    try { stack = document.elementsFromPoint(x, y); } catch { continue; }
+    let el = stack.find((e) => e.localName !== "adap-guide");
+    if (!el || el === document.body || el === document.documentElement) continue;
+    for (let d = 0; d < 8 && el.shadowRoot; d++) {
+      const inner: Element | null = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    let hit = false;
+    for (let n: Element | null = el; n && !hit; n = composedParent(n)) {
+      if (n === document.body) break;
+      // A clickable container much larger than the card (a page wrapper with a click handler, a tile, a tree
+      // item holding a subtree), hit directly or as an ancestor, is background. Real controls count at any size
+      // when hit directly (a wide button); editors count also through their content (a rich-text editor's <p>).
+      const q = n.getBoundingClientRect();
+      if (q.width * q.height > area * 4 && !(n.matches(CONTROL) && (n === el || n.matches(EDITOR)))) continue;
+      try { hit = n.matches(ACTIONABLE); } catch { /* odd element */ }
+    }
+    if (hit) { actionable++; continue; }
+    const r = el.getBoundingClientRect();
+    // A hit whose box doesn't contain the point is a backdrop or pseudo-element (a modal's ::backdrop): empty.
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+    const ownText = Array.from(el.childNodes).some((c) => c.nodeType === 3 && !!c.textContent?.trim());
+    if (ownText || /^(img|svg|video|canvas|picture|iframe|embed|object|td|th|li|p|h[1-6]|hr)$/.test(el.localName) || r.width * r.height < area * 4) busy++;
+  }
+  return { actionable, busy };
+}
+
 /** A modal <dialog> or open popover (top layer) that contains the anchor: the balloon must live inside it. */
 function topLayerOf(anchor: Element | null): Element | null {
   for (let n = anchor; n; n = composedParent(n)) {
@@ -204,6 +253,9 @@ export class Balloon {
   /** Something of the app's (a modal, a menu, a sticky header) lies over the target: hide ring and card. */
   private covered = false;
   private lastCoverCheck = 0;
+  /** The placement chosen by the last crowding check (re-checked every 400 ms, not every frame). */
+  private placeKey = "";
+  private lastPlaceCheck = 0;
   private userScrolled = false;
   private scrollTimer: ReturnType<typeof setTimeout> | undefined;
   private offs: (() => void)[] = [];
@@ -326,7 +378,7 @@ export class Balloon {
     const anchor = target && this.anchorFor(target);
     const same = anchor === this.anchor;
     this.anchor = anchor;
-    if (!same) { this.engaged = false; this.popup = null; this.userScrolled = false; }
+    if (!same) { this.engaged = false; this.popup = null; this.userScrolled = false; this.placeKey = ""; }
     // Already working in the field (e.g. a tip shown on focus).
     if (anchor && within(deepActive(), anchor)) this.engaged = true;
     this.adopt();
@@ -425,26 +477,53 @@ export class Balloon {
 
     // Keep clear of the target and its open popup; prefer the side when a popup is open (it usually drops below).
     const avoid = popup ? union(seen, popup) : seen;
-    const midTop = Math.min(Math.max(8, r.top), vh - ch - 8);
+    // An option in a list: the card lines up with the option, and the arrow points at it, not the list's middle.
+    // Only the part of the option that shows in the list counts (scrolled out of the list's view: the list).
+    const it = this.item?.isConnected ? box(this.item.getBoundingClientRect()) : null;
+    const vis = it && { top: Math.max(it.top, seen.top), left: Math.max(it.left, seen.left), bottom: Math.min(it.bottom, seen.bottom), right: Math.min(it.right, seen.right) };
+    const aim = vis && vis.bottom - vis.top >= 4 && vis.right - vis.left >= 4 ? vis : seen;
+    const midTop = Math.min(Math.max(8, aim !== seen ? aim.top - 16 : r.top), vh - ch - 8);
     const midLeft = Math.min(Math.max(8, r.left), vw - cw - 8);
-    const below = { top: avoid.bottom + GAP, left: midLeft };
-    const above = { top: avoid.top - GAP - ch, left: midLeft };
-    const right = { top: midTop, left: avoid.right + GAP };
-    const left = { top: midTop, left: avoid.left - GAP - cw };
-    // Fields go beside: below a field is where its dropdown/calendar opens and where the next field is.
-    // Lists go beside too: above or below would cover the button that opened them, or the options.
-    const order = popup || this.isField() || this.item ? [right, left, above, below] : [below, above, right, left];
-    const fits = (p: { top: number; left: number }) => p.top >= 8 && p.left >= 8 && p.top + ch <= vh - 8 && p.left + cw <= vw - 8
-      && !overlaps({ top: p.top, left: p.left, bottom: p.top + ch, right: p.left + cw }, avoid);
-    const pick = order.find(fits)
+    const alignRight = Math.min(Math.max(8, r.right - cw), vw - cw - 8);
+    const alignBottom = Math.min(Math.max(8, aim.bottom - ch + 16), vh - ch - 8);
+    type Spot = { key: string; side: "up" | "down" | "left" | "right"; top: number; left: number };
+    const sides: Record<string, Spot[]> = {
+      right: [{ key: "right", side: "left", top: midTop, left: avoid.right + GAP }, { key: "right-b", side: "left", top: alignBottom, left: avoid.right + GAP }],
+      left: [{ key: "left", side: "right", top: midTop, left: avoid.left - GAP - cw }, { key: "left-b", side: "right", top: alignBottom, left: avoid.left - GAP - cw }],
+      above: [{ key: "above", side: "down", top: avoid.top - GAP - ch, left: midLeft }, { key: "above-r", side: "down", top: avoid.top - GAP - ch, left: alignRight }],
+      below: [{ key: "below", side: "up", top: avoid.bottom + GAP, left: midLeft }, { key: "below-r", side: "up", top: avoid.bottom + GAP, left: alignRight }],
+    };
+    // Default order. Fields go beside: below a field is where its dropdown/calendar opens and where the next
+    // field is. Lists go beside too: above or below would cover the button that opened them, or the options.
+    const order = (popup || this.isField() || this.item ? ["right", "left", "above", "below"] : ["below", "above", "right", "left"]).flatMap((k) => sides[k]!);
+    const rectOf = (p: { top: number; left: number }): Box => ({ top: p.top, left: p.left, bottom: p.top + ch, right: p.left + cw });
+    const fits = (p: { top: number; left: number }) => p.top >= 8 && p.left >= 8 && p.top + ch <= vh - 8 && p.left + cw <= vw - 8 && !overlaps(rectOf(p), avoid);
+    const fitting = order.filter(fits);
+    // Where the card covers least: empty space first, else a spot with nothing actionable under it (least
+    // content), else the default order. Checked every 400 ms; in between the chosen spot is kept while it fits.
+    let spot = fitting.find((p) => p.key === this.placeKey);
+    if (fitting.length && (!spot || now - this.lastPlaceCheck > 400)) {
+      this.lastPlaceCheck = now;
+      const scored = fitting.map((p) => ({ p, ...crowding(rectOf(p)) }));
+      const tier = (x: { actionable: number; busy: number }) => (x.actionable ? 2 : x.busy ? 1 : 0);
+      // Below a field is where its dropdown or calendar opens: only as the default, never as "free space".
+      const free = scored.filter((x) => !(this.isField() && x.p.side === "up"));
+      const best = free.find((x) => tier(x) === 0) ?? [...free].filter((x) => tier(x) === 1).sort((a, b) => a.busy - b.busy)[0] ?? scored[0]!;
+      const prev = scored.find((x) => x.p.key === this.placeKey);
+      // Once placed, the card stays while its spot fits and covers nothing actionable (or nothing better exists):
+      // scrolling over text and gaps must not make it jump. A new target is ranked afresh (placeKey resets).
+      spot = prev && (tier(prev) < 2 || tier(best) === 2) ? prev.p : best.p;
+      this.placeKey = spot.key;
+    }
+    const pick: { top: number; left: number } = spot
       // Nothing fits beside it (huge target, small window): a corner clear of it, else the bottom-right corner.
       ?? [{ top: 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: vw - cw - 8 }, { top: vh - ch - 8, left: 8 }, { top: 8, left: 8 }].find(fits)
       ?? { top: vh - ch - 8, left: vw - cw - 8 };
     const at = this.place(pick.top, pick.left, vw, vh, cw, ch);
     // Arrow from the card's edge towards the target (not for the corner fallback).
-    const side = pick === below ? "up" : pick === above ? "down" : pick === right ? "left" : pick === left ? "right" : null;
+    const side = spot?.side ?? null;
     if (side) {
-      const cx = (seen.left + seen.right) / 2, cy = (seen.top + seen.bottom) / 2;
+      const cx = (aim.left + aim.right) / 2, cy = (aim.top + aim.bottom) / 2;
       const clampX = Math.min(Math.max(cx, at.left + 16), at.left + cw - 16), clampY = Math.min(Math.max(cy, at.top + 16), at.top + ch - 16);
       const [x, y] = side === "up" ? [clampX, at.top] : side === "down" ? [clampX, at.top + ch] : side === "left" ? [at.left, clampY] : [at.left + cw, clampY];
       this.arrow.className = `arrow ${side}${this.card.classList.contains("warn") ? " warn" : ""}`;

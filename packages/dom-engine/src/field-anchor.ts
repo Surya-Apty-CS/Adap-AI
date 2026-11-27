@@ -114,8 +114,8 @@ const clickable = (el: Element) => /^(a|button)$/.test(el.localName) || ITEM_ROL
  * Anything else comes back unchanged.
  *
  * The list is the nearest menu / listbox / tree, or, for lists built without roles, the nearest floating
- * box (position absolute or fixed) around the item that holds two or more clickable items and is
- * dropdown-sized. Navigation bars, headers, side panels, tab strips and dialogs never count.
+ * box (position absolute or fixed) around the item's <li> that holds two or more clickable items and is
+ * dropdown-sized. Buttons not in a list entry (a dialog footer's Save) are never widened. Navigation bars, headers, side panels, tab strips and dialogs never count.
  */
 export function listAnchor(target: Element): Element {
   const view = target.ownerDocument.defaultView;
@@ -125,6 +125,8 @@ export function listAnchor(target: Element): Element {
     if (ITEM_ROLES.test(n.getAttribute("role") ?? "")) { item = n; break; }
   }
   if (!item && !clickable(target)) return target;
+  // Without roles, a dropdown is a list of entries: the target sits in an <li> of a list inside the box.
+  const entry = target.closest("li");
   for (let n = composedParent(item ?? target), depth = 0; n && depth < 8; n = composedParent(n), depth++) {
     const role = n.getAttribute("role") ?? "";
     if (NOT_POPUP.test(n.localName) || NOT_POPUP_ROLES.test(role)) return target;
@@ -133,6 +135,9 @@ export function listAnchor(target: Element): Element {
     let pos = "";
     try { pos = view?.getComputedStyle(n).position ?? ""; } catch { /* detached */ }
     if (pos !== "absolute" && pos !== "fixed") continue;
+    // The nearest floating box decides: one without the target's list entry (a dialog footer, a toolbar,
+    // a flyout of buttons inside a menu entry) is not a dropdown, and its buttons stay exact.
+    if (!entry || !n.contains(entry)) return target;
     const r = n.getBoundingClientRect();
     const vh = view?.innerHeight ?? 800;
     if (!hasBox(n) || r.width > 640 || r.height > vh * 0.8) return target;
