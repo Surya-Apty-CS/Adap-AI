@@ -183,7 +183,7 @@ export async function startAnswerServer(opts: {
         const { pageUrl } = parse(z.object({ pageUrl: z.string().max(2048) }), body);
         const hit = await packFor(source, principal.tenantId, pageUrl);
         if (!hit) return send(res, 200, null);
-        const c: AppContent = { appId: hit.pack.appId, origin: hit.pack.origin, tips: hit.pack.tips, rules: hit.pack.rules, checklists: hit.pack.checklists };
+        const c: AppContent = { appId: hit.pack.appId, origin: hit.pack.origin, tips: hit.pack.tips, rules: hit.pack.rules, checklists: hit.pack.checklists, ui: { popupSelectors: hit.pack.ui?.popupSelectors ?? [] } };
         return send(res, 200, c);
       }
 

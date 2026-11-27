@@ -100,3 +100,51 @@ export function fieldAnchor(target: Element): Element {
   }
   return best;
 }
+
+const ITEM_ROLES = /^(option|menuitem|menuitemcheckbox|menuitemradio|treeitem)$/;
+const LIST_ROLES = /^(menu|listbox|tree)$/;
+/** Never a dropdown: page navigation, headers, side panels and tab strips stay exact (their links are the target). */
+const NOT_POPUP = /^(nav|header|footer|aside|main|body|html|form|dialog)$/;
+const NOT_POPUP_ROLES = /^(navigation|banner|contentinfo|complementary|main|menubar|tablist|toolbar|dialog|alertdialog)$/;
+const clickable = (el: Element) => /^(a|button)$/.test(el.localName) || ITEM_ROLES.test(el.getAttribute("role") ?? "");
+
+/**
+ * For an option in an open dropdown (a "New Activity" menu, a picklist, a lookup's results): the list that
+ * holds it, so the balloon frames the list and its card sits beside it instead of over the other options.
+ * Anything else comes back unchanged.
+ *
+ * The list is the nearest menu / listbox / tree, or, for lists built without roles, the nearest floating
+ * box (position absolute or fixed) around the item that holds two or more clickable items and is
+ * dropdown-sized. Navigation bars, headers, side panels, tab strips and dialogs never count.
+ */
+export function listAnchor(target: Element): Element {
+  const view = target.ownerDocument.defaultView;
+  // The item itself, or the option/menu item around a link or label inside it.
+  let item: Element | null = null;
+  for (let n: Element | null = target, i = 0; n && i < 4; n = composedParent(n), i++) {
+    if (ITEM_ROLES.test(n.getAttribute("role") ?? "")) { item = n; break; }
+  }
+  if (!item && !clickable(target)) return target;
+  for (let n = composedParent(item ?? target), depth = 0; n && depth < 8; n = composedParent(n), depth++) {
+    const role = n.getAttribute("role") ?? "";
+    if (NOT_POPUP.test(n.localName) || NOT_POPUP_ROLES.test(role)) return target;
+    if (LIST_ROLES.test(role)) return hasBox(n) ? n : target;
+    if (item) continue; // a role-built item: only its role-built list counts
+    let pos = "";
+    try { pos = view?.getComputedStyle(n).position ?? ""; } catch { /* detached */ }
+    if (pos !== "absolute" && pos !== "fixed") continue;
+    const r = n.getBoundingClientRect();
+    const vh = view?.innerHeight ?? 800;
+    if (!hasBox(n) || r.width > 640 || r.height > vh * 0.8) return target;
+    let items = 0;
+    for (const x of n.querySelectorAll("a, button, [role]")) if (clickable(x) && hasBox(x) && ++items >= 2) break;
+    if (items < 2) return target;
+    // Inside a navigation area or a header after all (a fixed side menu): not a dropdown.
+    for (let up = composedParent(n); up; up = composedParent(up)) {
+      if (NOT_POPUP.test(up.localName) && !/^(body|html|form)$/.test(up.localName)) return target;
+      if (NOT_POPUP_ROLES.test(up.getAttribute("role") ?? "") && !/^(dialog|alertdialog)$/.test(up.getAttribute("role") ?? "")) return target;
+    }
+    return n;
+  }
+  return target;
+}

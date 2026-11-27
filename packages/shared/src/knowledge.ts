@@ -241,6 +241,8 @@ export const AppContent = z.object({
   tips: z.array(FieldTip),
   rules: z.array(ValidationRule),
   checklists: z.array(Checklist),
+  /** The app's UI profile, the part the extension uses. */
+  ui: z.object({ popupSelectors: z.array(z.string()).default([]) }).default({ popupSelectors: [] }),
 });
 export type AppContent = z.infer<typeof AppContent>;
 
@@ -257,6 +259,8 @@ export const KnowledgePack = z.object({
     templateRules: z.array(z.object({ pattern: z.string(), replace: z.string() })).default([]),
     pageQueryKeys: z.array(z.string()).default([]),
   }).optional(),
+  /** The app's UI profile for the extension (from its config in the database; the server adds it when serving). */
+  ui: z.object({ popupSelectors: z.array(z.string()).default([]) }).optional(),
   pages: z.array(KnowledgePage),
   nav: z.array(NavEdge),
   processes: z.array(ProcessGuide),

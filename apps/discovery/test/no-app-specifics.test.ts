@@ -11,7 +11,12 @@ const ROOT = join(import.meta.dirname, "../../..");
 const DIRS = ["apps/discovery/src", "apps/extension/src", "apps/server/src", "packages/dom-engine/src", "packages/guide-core/src", "packages/shared/src", "packages/persistence/src"];
 /** Names that only make sense for one application or one component library. Add to this when moving something into a UI profile. */
 // (Tenant names and domains are kept out by the pre-commit scan instead: listing them here would put them in the repository.)
-const DENY = [/\.p-menuitem/i, /\bpn_id_/i, /dropdown trigger/i, /press delete to remove/i];
+const DENY = [/\.p-menuitem/i, /\bpn_id_/i, /dropdown trigger/i, /press delete to remove/i,
+  // Component-library popup panels: per app in ui.popupSelectors; code finds popups by ARIA role.
+  /\.p-(datepicker|dropdown-panel|autocomplete-panel|multiselect-panel|overlay|connected-overlay)/, /\.slds-/, /\.Mui[A-Z]/, /\.cdk-overlay/, /\.mat-datepicker/,
+  /\.select2-/, /\.choices__/, /\.ant-(select|picker)/, /\.flatpickr/, /\.react-datepicker/, /\.ui-(datepicker|autocomplete)/,
+  // Business terms: the app's glossary aliases, not built-in synonyms.
+  /\["vendor", "supplier"\]/, /\["deal", "opportunity"\]/, /"purchase order"/];
 
 const files = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? files(p) : /\.(ts|js)$/.test(f) ? [p] : []; });
 /** Code without comments: block comments, and line comments starting a line or after code. */

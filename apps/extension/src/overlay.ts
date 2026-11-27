@@ -4,20 +4,22 @@
  * The root is "open" so automated tests can read it; the app's own scripts never look for it.
  *
  * Never in the way of the app:
- *  - The page dim (step balloons only) lifts as soon as the user engages with the target (pointer
- *    down / focus inside it) or any popup is open, so dropdowns, calendars and lookups are never greyed out.
+ *  - No grey overlay over the application: the ring and card point, the page stays as it is.
  *  - The card is placed beside the target AND any open popup (listbox, menu, calendar), never over them.
  *  - Inside a modal <dialog> (top layer) the balloon moves into the dialog; otherwise it would render
  *    under the dialog and its buttons would be inert.
  *  - Fields are anchored by their wrapper (fieldAnchor), not the deepest input: lookups and comboboxes
  *    swap their input when clicked, and the wrapper survives that. Buttons and links stay exact.
+ *  - An option in an open menu or list is anchored by the list (listAnchor): the ring frames the list, a
+ *    light outline marks the option, and the card goes beside the list so every option stays readable.
  */
-import { composedParent, fieldAnchor } from "@adap/dom-engine";
+import { composedParent, fieldAnchor, listAnchor } from "@adap/dom-engine";
 
 const STYLE = `
 :host { all: initial; }
 .ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); transition: top .12s ease, left .12s ease, width .12s ease, height .12s ease, box-shadow .2s ease; z-index: 2147483646; }
-.ring.dim { box-shadow: 0 0 0 4px rgba(47,111,237,.25), 0 0 0 9999px rgba(15,23,42,.18); }
+.mark { position: fixed; pointer-events: none; border: 2px solid #2f6fed; border-radius: 4px; z-index: 2147483646; }
+.mark[hidden] { display: none; }
 .card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
 .card.warn { border-color: #d97706; }
 .card.covered, .arrow.covered { visibility: hidden; pointer-events: none; }
@@ -66,14 +68,17 @@ export interface InfoContent {
 
 interface Box { top: number; left: number; bottom: number; right: number }
 
-/** Popups apps open next to a field: ARIA roles plus the panels of common component libraries. */
-const POPUP = [
-  "[role=listbox]", "[role=menu]", "[role=tree]", "[role=dialog]:not([aria-modal=true])", "[role=grid][aria-label*=alendar i]",
-  ".p-datepicker", ".p-dropdown-panel", ".p-autocomplete-panel", ".p-multiselect-panel", ".p-overlay", ".p-overlaypanel", ".p-connected-overlay",
-  ".cdk-overlay-pane", ".mat-datepicker-content", ".slds-dropdown", ".slds-datepicker", ".slds-listbox_vertical",
-  ".dropdown-menu.show", ".select2-dropdown", ".choices__list--dropdown", ".MuiPopover-paper", ".MuiAutocomplete-popper", ".ui-datepicker", ".ui-autocomplete",
-  ".flatpickr-calendar.open", ".react-datepicker-popper", ".ant-select-dropdown", ".ant-picker-dropdown",
-].join(",");
+/** Popups apps open next to a field, by ARIA role (application-neutral). */
+const POPUP_ROLES = ["[role=listbox]", "[role=menu]", "[role=tree]", "[role=dialog]:not([aria-modal=true])", "[role=grid][aria-label*=alendar i]", "[popover]:popover-open"];
+/**
+ * Plus the app's own popup panels (a component library's calendar or dropdown panel without ARIA roles),
+ * from its UI profile in the database: set once the page's app content arrives.
+ */
+let POPUP = POPUP_ROLES.join(",");
+export function setPopupSelectors(extra: string[]): void {
+  const valid = extra.filter((sel) => { try { document.createDocumentFragment().querySelector(sel); return true; } catch { return false; } });
+  POPUP = [...POPUP_ROLES, ...valid].join(",");
+}
 const GAP = 12;
 
 function deepActive(): Element | null {
@@ -187,15 +192,16 @@ export class Balloon {
   private anchor: Element | null = null;
   /** The element the guide named (the input, the button); the anchor is derived from it. */
   private target: Element | null = null;
-  /** Dim the page around the target (step balloons) until the user engages with it. */
-  private dim = false;
+  /** The option to pick when the anchor is its list; outlined inside the list's ring. */
+  private item: Element | null = null;
+  private mark: HTMLDivElement;
   private engaged = false;
   private popup: Box | null = null;
   private lastPopupCheck = 0;
   private lastAdopt = 0;
   private jump: HTMLButtonElement;
   private arrow: HTMLDivElement;
-  /** Something of the app's (a modal, a menu, a sticky header) lies over the target: hide ring, dim and card. */
+  /** Something of the app's (a modal, a menu, a sticky header) lies over the target: hide ring and card. */
   private covered = false;
   private lastCoverCheck = 0;
   private userScrolled = false;
@@ -206,14 +212,15 @@ export class Balloon {
     this.host = document.createElement("adap-guide");
     this.host.id = id;
     this.root = this.host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
+    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="mark" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
     this.ring = this.root.querySelector(".ring")!;
+    this.mark = this.root.querySelector(".mark")!;
     this.card = this.root.querySelector(".card")!;
     this.jump = this.root.querySelector(".jump")!;
     this.arrow = this.root.querySelector(".arrow")!;
     this.jump.addEventListener("click", (e) => { e.stopPropagation(); this.bringIntoView(true); });
     document.documentElement.append(this.host);
-    // Engagement: a press or focus inside the target lifts the dim for the rest of the step.
+    // Engagement: a press or focus inside the target (its popup is looked for from then on).
     const engage = (e: Event) => { if (this.anchor && e.composedPath().includes(this.anchor)) this.engaged = true; };
     document.addEventListener("pointerdown", engage, true);
     document.addEventListener("focusin", engage, true);
@@ -257,10 +264,10 @@ export class Balloon {
       const act = (b as HTMLElement).dataset.act as "done" | "skip" | "stop";
       this.handlers[act]();
     }));
-    this.start(anchor, true);
+    this.start(anchor);
   }
 
-  /** A general balloon (field tip, rule message, "here it is"), not a workflow step. Never dims the page. */
+  /** A general balloon (field tip, rule message, "here it is"), not a workflow step. */
   showInfo(anchor: Element | null, c: InfoContent): void {
     this.host.dataset.kind = "info";
     this.host.dataset.anchored = String(!!anchor);
@@ -274,13 +281,13 @@ export class Balloon {
       e.stopPropagation();
       c.buttons[Number(b.dataset.i)]!.onClick();
     }));
-    this.start(anchor, false);
+    this.start(anchor);
   }
 
   /** Point at a new element (the app re-rendered the target) without rebuilding the card. */
   retarget(target: Element): void {
     this.target = target;
-    const anchor = fieldAnchor(target);
+    const anchor = this.anchorFor(target);
     if (anchor === this.anchor) return; // the input was swapped inside the same wrapper: nothing moves
     this.anchor = anchor;
     this.host.dataset.anchored = "true";
@@ -307,18 +314,26 @@ export class Balloon {
     go();
   }
 
-  private start(target: Element | null, dim: boolean): void {
+  /** The anchor for a named element: an option's list, a field's wrapper, else the element itself. */
+  private anchorFor(target: Element): Element {
+    const list = listAnchor(target);
+    this.item = list === target ? null : target;
+    return list !== target ? list : fieldAnchor(target);
+  }
+
+  private start(target: Element | null): void {
     this.target = target;
-    const anchor = target && fieldAnchor(target);
+    const anchor = target && this.anchorFor(target);
     const same = anchor === this.anchor;
     this.anchor = anchor;
-    this.dim = dim;
     if (!same) { this.engaged = false; this.popup = null; this.userScrolled = false; }
-    // Already working in the field (e.g. a tip shown on focus): don't dim it.
+    // Already working in the field (e.g. a tip shown on focus).
     if (anchor && within(deepActive(), anchor)) this.engaged = true;
     this.adopt();
     // Below the fold, inside a scrolled panel, or off to the side: scroll it into view (no-op when already visible).
     if (anchor && !same) this.bringIntoView();
+    // An option further down a scrolling list: bring it into the list's view (nearest: no page jump).
+    if (this.item && !same) try { this.item.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { /* detached */ }
     cancelAnimationFrame(this.raf);
     const tick = () => { try { this.position(); } catch { /* never break the page */ } this.raf = requestAnimationFrame(tick); };
     tick();
@@ -372,7 +387,7 @@ export class Balloon {
     if (!r || (r.width === 0 && r.height === 0)) {
       this.ring.hidden = true;
       this.jump.hidden = true;
-      this.ring.classList.remove("dim");
+      this.mark.hidden = true;
       this.place(16, vw - cw - 16, vw, vh, cw, ch);
       return;
     }
@@ -383,7 +398,7 @@ export class Balloon {
       // Out of view (the user scrolled away, or the page wouldn't scroll): no ring over unrelated content,
       // the card waits at the edge it's beyond, with a button that brings it back.
       this.ring.hidden = true;
-      this.ring.classList.remove("dim");
+      this.mark.hidden = true;
       const down = r.top >= vh || (r.top > 0 && r.left >= vw);
       this.jump.textContent = down ? "↓ Scroll to the highlighted item" : "↑ Scroll to the highlighted item";
       this.jump.hidden = false;
@@ -400,13 +415,12 @@ export class Balloon {
     if (now - this.lastCoverCheck > 200) { this.lastCoverCheck = now; this.covered = exposure(this.anchor!, seen, popup) < 0.7; }
     if (this.covered) {
       this.ring.hidden = true;
-      this.ring.classList.remove("dim");
+      this.mark.hidden = true;
       this.setCovered(true);
       return;
     }
     this.ring.hidden = false;
-    // Dim only before the user engages and while nothing is open: popups must never sit behind the dim.
-    this.ring.classList.toggle("dim", this.dim && !this.engaged && !popup);
+    this.positionMark(seen);
     Object.assign(this.ring.style, { top: `${seen.top - 4}px`, left: `${seen.left - 4}px`, width: `${seen.right - seen.left + 8}px`, height: `${seen.bottom - seen.top + 8}px` });
 
     // Keep clear of the target and its open popup; prefer the side when a popup is open (it usually drops below).
@@ -418,7 +432,8 @@ export class Balloon {
     const right = { top: midTop, left: avoid.right + GAP };
     const left = { top: midTop, left: avoid.left - GAP - cw };
     // Fields go beside: below a field is where its dropdown/calendar opens and where the next field is.
-    const order = popup || this.isField() ? [right, left, above, below] : [below, above, right, left];
+    // Lists go beside too: above or below would cover the button that opened them, or the options.
+    const order = popup || this.isField() || this.item ? [right, left, above, below] : [below, above, right, left];
     const fits = (p: { top: number; left: number }) => p.top >= 8 && p.left >= 8 && p.top + ch <= vh - 8 && p.left + cw <= vw - 8
       && !overlaps({ top: p.top, left: p.left, bottom: p.top + ch, right: p.left + cw }, avoid);
     const pick = order.find(fits)
@@ -436,6 +451,16 @@ export class Balloon {
       Object.assign(this.arrow.style, { left: `${x - 6}px`, top: `${y - 6}px` });
       this.arrow.hidden = false;
     }
+  }
+
+  /** Outline the option to pick inside its list's ring (clipped to what of the list shows). */
+  private positionMark(seen: Box): void {
+    const it = this.item;
+    const r = it?.isConnected ? it.getBoundingClientRect() : null;
+    const b = r && { top: Math.max(r.top, seen.top), left: Math.max(r.left, seen.left), bottom: Math.min(r.bottom, seen.bottom), right: Math.min(r.right, seen.right) };
+    if (!b || b.bottom - b.top < 4 || b.right - b.left < 4) { this.mark.hidden = true; return; }
+    Object.assign(this.mark.style, { top: `${b.top - 1}px`, left: `${b.left - 1}px`, width: `${b.right - b.left + 2}px`, height: `${b.bottom - b.top + 2}px` });
+    this.mark.hidden = false;
   }
 
   private setCovered(on: boolean): void {

@@ -28,11 +28,11 @@ const FindFieldSchema = z.object({
 const FIND_FIELD_SYSTEM = `You help people find a field or control in a business web application.
 You get the user's request and a numbered list of the application's fields, each with the screens it appears on.
 Choose the ONE field that best matches what the user wants to see or change, by its id.
-The user's words often differ from the label: "when it is expected to arrive" can be an "Est. Delivery Date" field, "deal phase" a "Stage" field.
-Use the screen names: "location in purchase receipt" means a location field on the purchase receipt screens.
-Understand synonyms, abbreviations (PR = purchase receipt) and typos.
+The user's words often differ from the label: "when it is expected to arrive" can be an "Est. Delivery Date" field, "how far along it is" a "Stage" or "Status" field.
+Use the screen names: "<field> in <screen>" means that field on that screen's pages (for example "notes in order" means a notes field on the order screens).
+Understand synonyms, abbreviations (often the initials of a screen's name: "SO" for a "Sales Order" screen) and typos.
 Return null only when no field plausibly fits, or when two fields fit equally well and nothing in the request tells them apart.
-If the user names a specific record (a number like PR-1042, or a name in quotes), return it as recordName; otherwise null.
+If the user names a specific record (a number like SO-1042, or a name in quotes), return it as recordName; otherwise null.
 Never invent ids.`;
 
 export class AnthropicProvider implements AiProvider {

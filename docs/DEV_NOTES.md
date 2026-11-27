@@ -1096,3 +1096,33 @@ Calls take 1.2 to 3 s; one round of six calls cost $0.0009.
 **Limits:** a block-level wrapper much wider than its field (a full-width form row with a 200 px input) is not taken, so the anchor stays on the innermost wrapper of field size. If the app replaces the whole wrapper too, the existing re-find (`retarget`) still applies.
 
 **Alternatives considered:** a list of known wrapper classes per component library (rejected: app-neutral code rule; could go into the per-app UI profile later if a layout needs it); hugging the union of the wrapper's visible content (would handle wide block wrappers, but every rect, scroll and cover check would need it; not worth it yet).
+
+
+---
+
+## 2026-11-26 — Menu options anchor to their list; no grey overlay; app-neutral extension
+
+**Why:** a balloon on a dropdown option (a "New Activity" menu) sat on one option, and its card covered the other options. Workflow balloons also greyed out the application; the owner asked to drop that overlay. Finally the owner asked to re-check whether the extension was becoming application-specific and, if so, to move what belongs to an app into the database.
+
+**What:**
+- `listAnchor(target)` (`packages/dom-engine/src/field-anchor.ts`): for an option or menu item (or a link inside one), the list that holds it.
+  - The list is the nearest menu, listbox or tree. For lists built without roles, it's the nearest floating box (absolute or fixed) of dropdown size that holds two or more clickable items.
+  - Navigation bars, headers, side panels, menubars, tab strips and dialogs never count, so nav links and buttons stay exact.
+  - The balloon frames the list, outlines the option with a thin border (`.mark`, no fill, so the text stays readable) and puts the card beside the list. An option further down a scrolling list is scrolled into the list's view ("nearest", no page jump).
+- The page dim is removed from all balloons (the `.ring.dim` style and the `dim` state are gone).
+- App-specific code found by a scan of the extension, dom-engine, guide-core, shared and server, and where each item went:
+  - **Library popup classes:** 22 component-library popup panel classes in `overlay.ts` (PrimeNG, Material, SLDS, MUI, select2, Ant…). Code now finds popups by ARIA role and `[popover]:popover-open`; the app's own panels come from a new `UiProfile.popupSelectors`, stored with the app's config in the database. The server adds it to the pack when serving (`DbKnowledgeSource`, like approved stories); `/api/content` sends `ui.popupSelectors` to the extension, and `startDocGuides` calls `setPopupSelectors`. Invalid selectors are dropped.
+  - **Business synonyms:** the field matcher had built-in pairs (deal/opportunity, vendor/supplier, po/purchase order). They are now the app's glossary aliases. Generic language pairs (phone/telephone, qty/quantity…) stay. The server also merges glossary terms added to the config since the pack was built, so they work without rebuilding the pack.
+  - **AI prompt:** the field-finding prompt's examples used the customer app's terms ("purchase receipt", "PR"); they are now neutral ("notes in order", "SO").
+- The customer sandbox's config, changed through `pnpm db app-config set` (the git-ignored mirror file is in sync): its 7 PrimeNG panel selectors in `ui.popupSelectors`, and a Vendor glossary entry with the supplier aliases. Only `ui` and `content` changed.
+- The guard test `no-app-specifics` now also denies those library classes and business synonym pairs in tool code.
+
+**Verification:**
+- Browser checks: 18 dropdown cases; 14 field cases (unchanged); the profile popup check (the card overlaps an unknown panel without a profile and avoids it once the profile names it).
+- Live, from the database: the served sandbox pack has 7 popup selectors and the Vendor entry; "supplier on a purchase receipt" finds Vendor without AI.
+- The AI field step on the real pack gives the same answers with the new prompt as with the old one: Est. Delivery Date, Inventory Location, Vendor. The same two low-confidence questions waver in both.
+- Unit tests 216/216; typecheck clean; guard test passes.
+
+**Alternatives considered:**
+- Keeping a built-in list of "well-known libraries" in code. Rejected: it grows per customer, and the profile already exists.
+- Detecting popups by scanning for any floating box near the field. Too costly every 200 ms, and fragile.

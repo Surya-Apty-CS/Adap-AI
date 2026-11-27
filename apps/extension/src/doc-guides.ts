@@ -6,7 +6,7 @@
 import { appendText, evaluate, isComplete, LabelIndex, readValue, setBlocked, testValue, walkDeep, type Anchor } from "@adap/dom-engine";
 import type { AppContent, FieldTip, Reminder, ValidationRule } from "@adap/shared";
 import type { ToContent } from "./messages.js";
-import { Balloon } from "./overlay.js";
+import { Balloon, setPopupSelectors } from "./overlay.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
@@ -135,6 +135,8 @@ const schedule = () => { if (timer) return; timer = setTimeout(() => { timer = n
 
 export async function startDocGuides(): Promise<void> {
   content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as AppContent | null;
+  // The app's own popup panels (from its UI profile), for every balloon on this page.
+  setPopupSelectors(content?.ui?.popupSelectors ?? []);
   if (!content || (!content.rules.length && !content.tips.length)) return;
   document.addEventListener("click", onClickCapture, true);
   document.addEventListener("input", schedule, true);

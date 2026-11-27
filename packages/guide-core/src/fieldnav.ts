@@ -24,10 +24,13 @@ const NAV_WORDS = new Set(["open", "show", "take", "go", "goto", "find", "where"
 /** URL path words that say what kind of page it is, not what it's about. */
 const PATH_NOISE = new Set(["app", "apps", "index", "home", "new", "edit", "create", "add", "details", "detail", "view", "overview", "list", "search",
   "all", "main", "page", "pages", "r", "o", "lightning", "ui", "web", "html", "php", "aspx", "jsp", "do", "default", "dashboard"]);
-/** Generic business synonyms (both directions). The app's glossary aliases are added per pack. */
-const SYNONYMS: string[][] = [["deal", "opportunity"], ["phone", "telephone", "mobile", "cell"], ["email", "mail"], ["zip", "postcode", "postal"],
+/**
+ * Generic language synonyms and abbreviations (both directions), true for any application. Business terms
+ * ("deal" for an opportunity, "supplier" for a vendor) are the app's own: its glossary aliases, added per pack.
+ */
+const SYNONYMS: string[][] = [["phone", "telephone", "mobile", "cell"], ["email", "mail"], ["zip", "postcode", "postal"],
   ["qty", "quantity"], ["amt", "amount"], ["desc", "description"], ["no", "number", "num", "nr"], ["dob", "birthday", "birthdate"],
-  ["note", "comment", "remark"], ["address", "addr"], ["company", "organization", "organisation"], ["vendor", "supplier"], ["po", "purchase order"]];
+  ["note", "comment", "remark"], ["address", "addr"], ["company", "organization", "organisation"]];
 const CREATE = /\b(new|create|add|make|start)\b/i;
 const NEW_FORM = /\/(new|create|add)$/i;
 

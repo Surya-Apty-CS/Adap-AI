@@ -108,6 +108,8 @@ export const UiProfile = z.object({
   notRecordDeleteWords: z.array(z.string()).default([]),
   /** Assist bridge: path patterns (regular expressions) where the reviewer may only click, never fill, save or delete. */
   readOnlyPathPatterns: z.array(z.string()).default([]),
+  /** Extension: CSS selectors of the app's popup panels that carry no ARIA role (a component library's calendar or dropdown panel). Balloons keep their card clear of them. */
+  popupSelectors: z.array(z.string()).default([]),
 });
 export type UiProfile = z.infer<typeof UiProfile>;
 
@@ -173,7 +175,7 @@ export const DiscoveryConfig = z.object({
   resetEndpoint: z.string().optional(),
   scenarios: z.array(Scenario).default([]),
   /** Application-specific UI behaviour (see UiProfile). */
-  ui: UiProfile.default({ menuItemClickSelectors: [], skipControlNames: [], rowStatusWords: [], listPageMarkers: [], notRecordDeleteWords: [], readOnlyPathPatterns: [] }),
+  ui: UiProfile.default({ menuItemClickSelectors: [], skipControlNames: [], rowStatusWords: [], listPageMarkers: [], notRecordDeleteWords: [], readOnlyPathPatterns: [], popupSelectors: [] }),
   catalog: Catalog.default({ textSource: "draft", processes: {}, glossary: [], pagePurposes: {} }),
   content: ContentBundle.default({ sources: [], checklists: [], tips: [], rules: [], glossary: [] }),
 });

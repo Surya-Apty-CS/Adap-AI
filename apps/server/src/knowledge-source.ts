@@ -30,11 +30,20 @@ export class FileKnowledgeSource implements KnowledgeSource {
 export class DbKnowledgeSource implements KnowledgeSource {
   readonly kind = "database" as const;
   constructor(private store: Store) {}
-  /** Latest pack per app, with the tenant's approved stories applied (pages, guides with human targets). */
+  /**
+   * Latest pack per app, with the tenant's approved stories applied (pages, guides with human targets) and
+   * the app's current UI profile and any newer glossary terms from its config (edits apply without rebuilding the pack).
+   */
   async all(tenantId: string): Promise<{ pack: KnowledgePack; version: number }[]> {
-    return Promise.all((await this.store.knowledge.latestAll(tenantId)).map(async (k) => ({
-      pack: applyStories(k.pack, await this.store.stories.get(tenantId, k.appId, true)), version: k.version,
-    })));
+    return Promise.all((await this.store.knowledge.latestAll(tenantId)).map(async (k) => {
+      const pack = applyStories(k.pack, await this.store.stories.get(tenantId, k.appId, true));
+      const cfg = await this.store.appConfigs.get(tenantId, k.appId).catch(() => null);
+      if (!cfg) return { pack, version: k.version };
+      // Glossary terms added to the config since the pack was built (the pack's own entries win).
+      const have = new Set(pack.glossary.map((g) => g.term.toLowerCase()));
+      const added = cfg.content.glossary.filter((g) => !have.has(g.term.toLowerCase())).map((g) => ({ ...g, source: "catalog" as const }));
+      return { pack: { ...pack, ui: { popupSelectors: cfg.ui.popupSelectors }, glossary: [...pack.glossary, ...added] }, version: k.version };
+    }));
   }
 }
 
