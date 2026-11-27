@@ -56,6 +56,7 @@ function nearText(el: Element): string {
   return norm((c ?? el).textContent ?? "").slice(0, 2000);
 }
 
+const NEAR_EXACT = /^(e?s|\s*\(\d+\)|\s*\d+|\s*(\.{3}|…)|\s*[:*])$/;
 const norm = (s: string) => s.replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim().toLowerCase();
 
 const visible = (el: Element) => {
@@ -107,7 +108,12 @@ export class LabelIndex {
     for (const [name, list] of this.byName) {
       // Exact beats prefix beats contains; "exact" in the story is a preference, not a filter, so a renamed
       // "Filters" button still matches a story that says "Filter".
-      const how = name === want ? 3 : name.startsWith(want) ? 2 : name.includes(want) ? 1 : 0;
+      // But a longer label is another control ("New" is not "New Contact"): beyond the exact name, only a
+      // plural, a count or an ellipsis ("Filters", "Filter (2)", "Search...") unless the story allows more.
+      const loose = loc.match === "prefix" || loc.match === "contains";
+      const how = name === want ? 3
+        : name.startsWith(want) && (loose || NEAR_EXACT.test(name.slice(want.length))) ? 2
+        : loc.match === "contains" && name.includes(want) ? 1 : 0;
       if (!how) continue;
       for (const x of list) {
         const roleRank = !family ? 0 : x.role === family[0] ? 3 : family.includes(x.role) ? 1 : -1;

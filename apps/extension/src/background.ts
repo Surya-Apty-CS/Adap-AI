@@ -61,7 +61,10 @@ async function show(tabId: number): Promise<void> {
   }
   await saveSession(s);
   if (step.kind === "goto") { await toTab(tabId, { type: "guide:hide" }); return; } // the side panel shows "Take me there"
-  await toTab(tabId, { type: "guide:show", step, index: s.index, total: s.workflow.steps.length, title: s.title });
+  // The plan knows which page the tab is on (with the app's URL rules): a step of another page isn't searched for here.
+  const here = s.workflow.fromTemplate;
+  const elsewhere = !!here && !!step.pageTemplate && step.pageTemplate !== "*" && step.pageTemplate !== here;
+  await toTab(tabId, { type: "guide:show", step, index: s.index, total: s.workflow.steps.length, title: s.title, ...(elsewhere ? { elsewhere } : {}) });
 }
 
 async function start(tabId: number, processId: string, showLabel?: string): Promise<GuideSession> {
@@ -156,6 +159,7 @@ function pointMessage(n: Navigate): Extract<ToContent, { type: "docs:point" }> {
     lines: [n.message ?? (n.pageOnly ? "" : `Here is **${n.label}**.`), path, n.alsoOn.length ? `Also on: ${n.alsoOn.join(", ")}.` : ""].filter(Boolean),
     ...(n.tipId ? { tipId: n.tipId } : {}),
     ...(n.element ? { element: { selectors: n.element.selectors } } : {}),
+    ...(n.related?.length ? { related: n.related } : {}),
     ...(n.reveal ? { reveal: revealOf(n)! } : {}),
   };
 }
@@ -305,6 +309,9 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
           return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url }) });
         }
         case "guide:start": return sendResponse({ ok: true, session: await start(msg.tabId, msg.processId, msg.showLabel) });
+        case "guide:start-here":
+          if (!tabId) return sendResponse({ ok: false, error: "No tab." });
+          return sendResponse({ ok: true, session: await start(tabId, msg.processId) });
         case "guide:state": return sendResponse({ ok: true, session: await getSession(msg.tabId) });
         case "guide:stop":
           if (tabId) { await toTab(tabId, { type: "guide:hide" }); await clearSession(tabId); }

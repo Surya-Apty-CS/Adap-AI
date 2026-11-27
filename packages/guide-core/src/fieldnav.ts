@@ -20,7 +20,7 @@ import { stem, tokens } from "./text.js";
 /** Words that only ask to be shown something; they never name a field. */
 const NAV_WORDS = new Set(["open", "show", "take", "go", "goto", "find", "where", "locate", "highlight", "field", "see", "view", "need", "want",
   "get", "bring", "navigate", "page", "screen", "section", "box", "which", "there", "here", "set", "enter", "fill", "change", "update", "put",
-  "select", "choose", "record", "look", "lookup", "search", "check", "edit", "modify", "add", "make", "create", "new", "inside", "within", "from", "at", "under"]);
+  "select", "choose", "record", "look", "lookup", "search", "check", "edit", "modify", "add", "make", "create", "new", "inside", "within", "from", "at", "under", "list", "lists", "tab"]);
 /** URL path words that say what kind of page it is, not what it's about. */
 const PATH_NOISE = new Set(["app", "apps", "index", "home", "new", "edit", "create", "add", "details", "detail", "view", "overview", "list", "search",
   "all", "main", "page", "pages", "r", "o", "lightning", "ui", "web", "html", "php", "aspx", "jsp", "do", "default", "dashboard"]);
@@ -203,9 +203,19 @@ export function findFieldNavigation(pack: KnowledgePack, question: string, pageU
   for (const f of knownFields(pack).values()) {
     const L = tokens(f.label);
     if (!L.length) continue;
-    const matched = L.filter((l) => q.some((t) => words.same(t, l)));
+    // Filler words may match a label ("Search help"); a label that covers all the question's own words still
+    // wins below ("property name field" → Property Name, not a column called "Field Name").
+    const pool = q;
+    const matched = L.filter((l) => pool.some((t) => words.same(t, l)));
     const m = matched.length;
     if (!m || m < Math.ceil(L.length / 2)) continue;
+    // A word typed as it is in the label counts more than a near miss ("status" is not "state").
+    // A filler word ("field", "search") matching the label counts little: it says how the user asks, not what for.
+    const exact = L.filter((l) => pool.includes(l) && !NAV_WORDS.has(l)).length;
+    const filler = L.filter((l) => pool.includes(l) && NAV_WORDS.has(l)).length;
+    // Every word the user typed is in this label: the field they named ("property status" → Property Status,
+    // not State on the property form, even though "property" also names that page).
+    const covers = core.every((t) => L.some((l) => words.same(t, l)));
     let best: Scored | null = null;
     for (const page of f.pages) {
       const ctx = contextHits(core, pw.get(page) ?? [], words);
@@ -214,11 +224,12 @@ export function findFieldNavigation(pack: KnowledgePack, question: string, pageU
       if (!residual.some((t) => matched.some((l) => words.same(t, l)))) continue;
       const u = L.length - m;
       const buildable = page.includes("{") && !!buildUrl(pack, page, pageUrl);
-      const score = m * 3 - u * 2 + (u === 0 ? 2 : 0) + [...ctx].filter((t) => !matched.some((l) => words.same(t, l))).length * 3
+      const score = exact * 3 + filler + (m - exact - filler) * 2 - u * 2 + (u === 0 ? 2 : 0) + (covers ? 3 : 0) + [...ctx].filter((t) => !matched.some((l) => words.same(t, l))).length * 3
         + (page === here ? 1 : 0) + (buildable ? 0.5 : !page.includes("{") ? 0.3 : 0);
       // Partial label ("date" for "Close Date") with no page words to back it up: only a suggestion.
       const partial = u > 0 && ![...ctx].some((t) => !matched.some((l) => words.same(t, l)));
-      const onNamedPage = [...ctx].some((t) => !matched.some((l) => words.same(t, l)));
+      // On a page the question names, or named in full by the question: either way it stays a candidate.
+      const onNamedPage = covers || [...ctx].some((t) => !matched.some((l) => words.same(t, l)));
       if (!best || score > best.score) best = { f, page, score, ctx, partial, full: u === 0 ? m : 0, onNamedPage };
     }
     if (best) scored.push(best);
@@ -331,6 +342,20 @@ function objectName(question: string, ctx: Set<string>, allPageWords: Set<string
     if (out.at(-1) !== word) out.push(word);
   }
   return out.length ? out.join(" ") : null;
+}
+
+/**
+ * The page named by the question explains all its words ("take me to the invoices page", "payments",
+ * "the opportunities list"): the page is meant, not a field that shares a word with it. A question that says
+ * "field" (or box, input, dropdown) means a field.
+ */
+export function pageIsTheWholeQuestion(pack: KnowledgePack, question: string, nav: Navigate): boolean {
+  if (/\b(field|box|input|dropdown|checkbox|column)\b/i.test(question)) return false;
+  const core = tokens(question).filter((t) => !NAV_WORDS.has(t));
+  if (!core.length) return false;
+  const words = new Words(pack);
+  const pw = [...(pageWords(pack).get(nav.targetTemplate) ?? []), ...tokens(nav.targetTitle)];
+  return core.every((t) => pw.some((w) => words.same(t, w)));
 }
 
 /**

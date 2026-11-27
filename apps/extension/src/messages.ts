@@ -4,6 +4,8 @@ import type { Answer, AppContent, Workflow, WorkflowStep } from "@adap/shared";
 export type ToBackground =
   | { type: "ask"; tabId: number; question: string }
   | { type: "guide:start"; tabId: number; processId: string; showLabel?: string }
+  /** From a page balloon ("Guide me: …"): start a guide in the sender's tab. */
+  | { type: "guide:start-here"; processId: string }
   | { type: "guide:stop"; tabId?: number }
   | { type: "guide:state"; tabId: number }
   | { type: "guide:goto"; tabId: number }
@@ -33,13 +35,16 @@ export type ToContent =
   | { type: "page:dirty?" }
   /** Unsaved input: ask before leaving; "Leave" sends nav:confirmed with this request. */
   | { type: "nav:confirm-leave"; fields: string[]; request: Extract<ToBackground, { type: "nav:go" | "nav:record" }> }
-  | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string }
+  /** elsewhere: the step belongs to another page than the one open (don't point at a look-alike here). */
+  | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string; elsewhere?: boolean }
   | { type: "guide:hide" }
   | { type: "docs:show"; anchorLabel: string }
   | { type: "docs:tip"; tipId: string }
   /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */
   | {
-    type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] };
+    type: "docs:point"; label: string | null; title: string; lines: string[]; tipId?: string;
+    /** Workflows for this field/page: "Guide me" buttons in the same balloon. */
+    related?: { processId: string; title: string }[]; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] };
     /** The field is behind a tab/section that is closed on arrival: click this first if the field isn't there. */
     reveal?: { label: string; role: string; element?: { selectors: { strategy: string; value: string; shadowHostPath: string[] }[] } };
     /** find: look for the field, highlight it if found, answer {found}, stay silent otherwise. missing: no frame found it, show the note (top frame). */

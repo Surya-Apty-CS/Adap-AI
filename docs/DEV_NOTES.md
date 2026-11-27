@@ -1100,6 +1100,34 @@ Calls take 1.2 to 3 s; one round of six calls cost $0.0009.
 
 ---
 
+## 2026-11-26 — Live check of every story with the real extension; guidance fixes
+
+**Why:** the owner reported that the extension couldn't guide on many pages. The stored stories looked fine offline: every step that names a control had selectors or an on-screen name. So the failures had to be at run time. We drove the built extension in Chromium on the customer sandbox through every approved story, step by step, the way a user would. The run stops before anything that saves, deletes or sends.
+
+**What the live run found, and the fixes:**
+- **"Open the record" steps pointed at nothing.** Stories often say "Find the X and click its name to open it" as a read step. The guide showed a text balloon and waited for Done, so it never noticed that a record was opened. `storyToProcess` (guide-core) now turns a read step on a list page that says click/open into a **record pick**. It takes the record page from the navigation graph: the next step's record page, else the list's only kind of record, else the one under the list's own path. The guide then highlights the list and moves on when a record page opens.
+- **Lists whose rows open records on click have no record links.** These are data grids with no `<a href>`. `findRecordList` (content script) now falls back to the largest visible grid or table with rows.
+- **Wrong highlights from loose label matching.** A story's "New" matched "NEW CONTACT" on a list page. `LabelIndex.locate` now accepts a longer label only if the extra is a plural, a count, an ellipsis or a colon/asterisk ("Filters", "Filter (2)", "Search..."), unless the story asks for prefix/contains. A wrong highlight is worse than none.
+- **Steps searched on the wrong page.** After a record pick that didn't happen, "More" anchored on an unrelated More on the list. The background now marks a step as *elsewhere* when its page isn't the plan's current page (the server's page template, with the app's URL rules). The content script then doesn't search, and shows "This step is on another page: open the right record or page first".
+- **Dropdown picks didn't complete the step.** Custom selects keep focus after a pick, and completion waited for focus to leave. Now a new value counts as the pick when the list is closed and the value is unchanged for a moment (non-typed widgets), or when an option is clicked or chosen with Enter/Tab (comboboxes, autocompletes).
+- **Routing:** error pages (`/error`, `/404`, …) and links to them are left out of the knowledge pack. A row click from one record page to another page of the *same* record (overview → details) is no longer a "pick a record" edge. The route search adds cost to a pick from a page that opens three or more kinds of record (a recent-activity feed), so the record's own list is preferred.
+- **Story data (database):** "add an activity to a contact or property" now starts on a contact page (it was "any page", so its "New" had nothing to match). The delete-contact story notes that Delete Contact appears only for contacts that can be deleted.
+- **Viewer:** the Stories tab shows a *Live check* per step (✓ found, ✓ list, ✗ not found, text only, not reached) and a per-story chip, from `output/<app>/latest/guide-check.json` (git-ignored, written from the live run).
+
+**Verification:** live, 132 story steps checked across 36 stories (plus navigation steps). Every step that names a control is found, except three. The Filter operator appears only after a field is picked. Delete Contact isn't offered on the contact used. The payments list was empty without a search. Directly checked:
+- an autocomplete pick (Property Status) now moves the guide on by itself;
+- work-ticket and opportunity edit steps are found on an open record;
+- Delete is found in the More menu of a company and an event (never clicked).
+
+Knowledge v15 (42 pages, no `/error`). Typecheck clean; unit 213/213 (+1 test for record picks); extension e2e 17/17 (run by the other session on this working tree).
+
+**Limits:** the live run is a local script (it needs the tenant's login and data), so it isn't part of the repository. Dependent choices (the Filter operator after a field) were checked only up to the first choice.
+
+**Alternatives considered:** marking stories by hand with record-pick steps (rejected: the navigation graph already knows the record page); checking the page in the content script with the default URL rules (rejected: the app's own URL rules live on the server, and the plan already carries the current template).
+
+
+---
+
 ## 2026-11-26 — Menu options anchor to their list; no grey overlay; app-neutral extension
 
 **Why:** a balloon on a dropdown option (a "New Activity" menu) sat on one option, and its card covered the other options. Workflow balloons also greyed out the application; the owner asked to drop that overlay. Finally the owner asked to re-check whether the extension was becoming application-specific and, if so, to move what belongs to an app into the database.
@@ -1126,3 +1154,50 @@ Calls take 1.2 to 3 s; one round of six calls cost $0.0009.
 **Alternatives considered:**
 - Keeping a built-in list of "well-known libraries" in code. Rejected: it grows per customer, and the profile already exists.
 - Detecting popups by scanning for any floating box near the field. Too costly every 200 ms, and fragile.
+
+
+---
+
+## 2026-11-26 — "Take me there" offers the related workflows in the same balloon
+
+**Why:** asked to be taken to a field, the extension opened the page, highlighted the field and stopped there. The owner wants arriving to lead on: if a workflow works with that field, offer it right there.
+
+**What:**
+- `relatedProcesses(pack, target)` (new `packages/guide-core/src/related.ts`) ranks the pack's processes for a field or page:
+  - a step works on this field on that page (10);
+  - the same *entry* field on another page (6; a same-named button elsewhere such as "Save" or "Choose Date" doesn't count);
+  - the process has steps on the field's page (+4) or starts there (+3);
+  - the title shares a word with the field (+2).
+  At most 3 are offered. "Any list page" processes (filter, sort) count only when a step names the field. Delete processes count only when a step names the field (or the target is a page).
+- The server fills `Navigate.related` for `answer.navigate` and each of `navigateChoices` in `/api/ask`.
+- The extension carries `related` into the "You're on …" balloon (`docs:point`). `pointAt` adds "Guided workflow(s) for this:" and one **Guide me: <title>** button per workflow; the first is primary unless the field has a tip ("Show guidance" stays first). A click sends `guide:start-here`. The background starts the guide in the sender's tab, from the current page, and the side panel follows the session as usual.
+
+**Verification:**
+- Unit: 3 new tests (same-page field first, page-only, nothing related → nothing offered); 216/216.
+- Extension e2e: a new test asks "Where do I set the contact type?". The balloon lists Create an account and Add a contact, and "Guide me: Create an account" starts that guide. 18/18.
+- On the customer sandbox's data: Probability → Edit an opportunity; Crew Leader → Schedule a work ticket; Contact Type → Create a contact; Vendor → Create a purchase receipt; Company Email → Edit a company, Add a contact or property to a company.
+
+**Limits:** related workflows come from approved stories and discovered processes only; a field no workflow touches gets none (the balloon is as before). Some questions resolve to the wrong field before this step: "property status" → State, "invoices page" → Invoice #. That is field resolution, not this feature.
+
+**Alternatives considered:** asking the AI to pick related workflows (rejected: the pack already says which steps touch the field, deterministic and free); a separate side-panel list (rejected: the owner asked for the same balloon).
+
+
+---
+
+## 2026-11-27 — Field matching: the field the user named, and pages asked for by name
+
+**Why:** "Take me to …" often landed on the wrong field: "property status" → State, "property name" → a column called "Field Name". Page questions ("take me to the invoices page", "payments", "the opportunities list") were answered with field choices. Fields known only from stories (Scheduled Date on a work ticket) couldn't be found. Measured on the customer sandbox's pack ("where is the <label> field" for each of its 365 known fields): 313 resolved to the named field.
+
+**What (`packages/guide-core/src/fieldnav.ts`, `answer.ts`, `stories.ts`):**
+- **Exact beats near:** a label word typed exactly scores 3, a near miss (stem, typo, prefix) 2, a filler word ("field", "search", "open") 1.
+- **The whole question in one label wins:** +3 when every non-filler question word is in the label. Such a field stays a candidate even when the question also names a page. Before, "property" naming the property form removed Property Status itself and left the fuzzy State.
+- **Pages asked for by name:** when every non-filler question word is explained by a page's words (names, title, path, link labels), `answerQuestion` opens the page and doesn't look for fields (`pageIsTheWholeQuestion`). Not when the question says field, box, input, dropdown, checkbox or column. "list", "lists" and "tab" are filler words now.
+- **Story fields:** entry fields named by approved stories (fill, choose, select or check steps on a known page) are added to the pack's fields for their page, with the step's element when the label isn't its accessible name.
+- **Fix:** applying stories no longer mutates the shared pack's field objects. Page stories had the same bug.
+
+**Verification:**
+- On the sandbox pack: 348/365 fields resolve to the named field (was 313). Of the rest, the "New …" buttons start the create workflow, as they should. A few generic buttons ("View All", "Choose Date") go to a similar control.
+- 14 hand questions all land right: Property Status, Scheduled Date and Property Name; the Invoices, Contacts, Opportunities and Payments pages.
+- Unit: 3 new tests on a synthetic properties page (near miss, "Field Name" column, page by name); 219/219. e2e 28/28 (extension 18, discovery 10).
+
+**Alternatives considered:** dropping filler words from matching entirely (rejected: labels like "Search help" consist of them; weighting them low does the job); asking the AI to pick the field every time (the deterministic pass is free and now right in most cases; the AI step still handles what it can't).

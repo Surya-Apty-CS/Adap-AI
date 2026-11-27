@@ -5,3 +5,4 @@ export * from "./answer.js";
 export * from "./docs.js";
 export * from "./fieldnav.js";
 export * from "./stories.js";
+export * from "./related.js";

@@ -100,6 +100,10 @@ export function buildContentPack(config: DiscoveryConfig): KnowledgePack {
   });
 }
 
+const ERROR_PAGE = /(^|\/)(error|errors|404|500|not-?found|access-?denied|unauthori[sz]ed)(\/|$)/i;
+/** Another page of the same record (overview → details of one property): not "pick a record". */
+const sameRecord = (from: string, to: string) => from.includes("{") && to.includes("{") && from.split("/").slice(0, 3).join("/") === to.split("/").slice(0, 3).join("/");
+
 export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, config: DiscoveryConfig): KnowledgePack {
   const cat = config.catalog;
   const origin = new URL(config.baseUrl).origin;
@@ -125,7 +129,8 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
   });
 
   // ------------------------------------------------ pages
-  const appPages = run.pages.filter((p) => p.urlTemplate.startsWith("/"));
+  // Error pages ("/error", "/404") are where a click went wrong, not places to guide anyone to.
+  const appPages = run.pages.filter((p) => p.urlTemplate.startsWith("/") && !ERROR_PAGE.test(p.urlTemplate));
   const pages: KnowledgePack["pages"] = appPages.map((p) => ({
     template: p.urlTemplate,
     title: p.title,
@@ -140,12 +145,12 @@ export function buildKnowledge(run: DiscoveryRun, story: ApplicationStory, confi
     // Records opened by clicking a list row (no link element): the user picks a record from the list.
     for (const l of p.outgoingLinks.filter((x) => !x.viaElementId && x.toPageId && x.toPageId !== p.id)) {
       const to = tplOf(l.toPageId);
-      if (to && !nav.some((e) => e.from === p.urlTemplate && e.to === to)) nav.push({ from: p.urlTemplate, to, kind: "choice", label: "a record from the list", inNavigation: false, observed: true });
+      if (to && !sameRecord(p.urlTemplate, to) && !nav.some((e) => e.from === p.urlTemplate && e.to === to)) nav.push({ from: p.urlTemplate, to, kind: "choice", label: "a record from the list", inNavigation: false, observed: true });
     }
     const byTarget = new Map<string, typeof p.outgoingLinks>();
     for (const l of p.outgoingLinks) {
       const to = tplOf(l.toPageId);
-      if (!to || l.toPageId === p.id || !l.viaElementId) continue;
+      if (!to || l.toPageId === p.id || !l.viaElementId || ERROR_PAGE.test(to)) continue;
       (byTarget.get(to) ?? byTarget.set(to, []).get(to)!).push(l);
     }
     for (const [to, links] of byTarget) {

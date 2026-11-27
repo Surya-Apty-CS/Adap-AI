@@ -75,8 +75,16 @@ function findRecordList(step: WorkflowStep): Element | null {
     if (!href) return;
     try { if (toUrlTemplate(new URL(href, location.href).href).template === want && visible(el)) links.push(el); } catch { /* ignore */ }
   });
-  if (!links.length) return null;
-  return links[0]!.closest("table, [role=grid], [role=table], ul, ol") ?? links[0]!;
+  if (links.length) return links[0]!.closest("table, [role=grid], [role=table], ul, ol") ?? links[0]!;
+  // Lists whose rows open records on click (no record links): the largest visible grid or table with rows.
+  let best: Element | null = null, area = 0;
+  walkDeep(document, (el) => {
+    if (!(el.localName === "table" || /^(grid|table|treegrid)$/.test(el.getAttribute("role") ?? ""))) return;
+    if (!visible(el) || !el.querySelector("tbody tr, [role=row] + [role=row], [role=rowgroup] [role=row]")) return;
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height > area) { area = r.width * r.height; best = el; }
+  });
+  return best;
 }
 
 function valueOf(el: Element): string {
@@ -114,10 +122,28 @@ function watch(step: WorkflowStep, el: Element | null, done: (how: string) => vo
       offs.push(() => el.removeEventListener("change", h));
     }
     // Text inputs, lookups and custom comboboxes: done once the value changed and the user moved on.
+    // A dropdown that isn't typed into (a custom select) keeps focus after a pick: there, a new value with the
+    // list closed, unchanged for a moment, is the pick.
+    const typed = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.getAttribute("contenteditable") === "true";
+    // Autocompletes keep focus in their input after a pick: an option chosen from the list (click or Enter)
+    // with a new value is the pick.
+    if (el.getAttribute("role") === "combobox") {
+      const check = () => setTimeout(() => { const v = valueOf(el); if (v !== initial && v.trim() !== "") done("picked"); }, 400);
+      const onPick = (e: Event) => { if ((e.composedPath()[0] as Element | undefined)?.closest?.("[role=option]")) check(); };
+      const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === "Tab") check(); };
+      document.addEventListener("click", onPick, true);
+      el.addEventListener("keydown", onKey as EventListener);
+      offs.push(() => { document.removeEventListener("click", onPick, true); el.removeEventListener("keydown", onKey as EventListener); });
+    }
+    let last = initial, still = 0;
     const t = setInterval(() => {
       const v = valueOf(el);
-      const moved = deepActive() !== el && el.getAttribute("aria-expanded") !== "true";
-      if (v !== initial && v.trim() !== "" && moved) done("value");
+      const closed = el.getAttribute("aria-expanded") !== "true";
+      still = v === last ? still + 1 : 0;
+      last = v;
+      const moved = deepActive() !== el && closed;
+      const picked = !typed && closed && still >= 1;
+      if (v !== initial && v.trim() !== "" && (moved || picked)) done("value");
       if (!el.isConnected && valueOf(el) !== initial) done("replaced");
     }, 400);
     offs.push(() => clearInterval(t));
@@ -132,10 +158,11 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   if (step.kind === "goto") return;
   const isRecord = step.kind === "choose-record";
   if (isRecord ? window.top !== window : !frameMatches(step)) return;
+  if (msg.elsewhere && window.top !== window) return;
 
   // Elements can render late (SPA, modals): poll for up to 8 s.
   let el: Element | null = null;
-  for (let i = 0; i < 27 && token === showToken; i++) {
+  for (let i = 0; i < (msg.elsewhere ? 0 : 27) && token === showToken; i++) {
     el = isRecord ? findRecordList(step) : findElement(step);
     if (el) break;
     await new Promise((r) => setTimeout(r, 300));
@@ -144,7 +171,7 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   if (el && !isRecord && step.skipIfFilled && isFilled(el)) return send({ type: "guide:step-done", stepId: step.id, how: "already-filled" });
   // Only the top frame reports "not found" and shows an unanchored balloon (other frames stay silent).
   if (!el && window.top !== window && !step.element) return;
-  if (!el) send({ type: "guide:not-found", stepId: step.id });
+  if (!el && !msg.elsewhere) send({ type: "guide:not-found", stepId: step.id });
 
   let finished = false;
   const done = (how: string) => { if (finished) return; finished = true; send({ type: "guide:step-done", stepId: step.id, how }); };
@@ -158,7 +185,8 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   if (instruction !== step.instruction) send({ type: "guide:relabel", stepId: step.id, instruction });
   balloon.show(el, {
     stepId: step.id, title: msg.title, index: msg.index, total: msg.total, instruction,
-    ...(step.detail ? { detail: step.detail } : {}), required: step.required, anchored: !!el,
+    ...(msg.elsewhere ? { detail: "This step is on another page. Open the right record or page first: the guide carries on when you get there." } : step.detail ? { detail: step.detail } : {}),
+    required: step.required, anchored: !!el || !!msg.elsewhere,
   });
   let unwatch = watch(step, el, done);
   // Frameworks re-render fields (Salesforce LWC, Angular): follow the replacement element so the

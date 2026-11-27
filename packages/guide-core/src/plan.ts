@@ -24,6 +24,11 @@ const edgeCost = (e: NavEdge) => (e.kind === "choice" ? 3 : 1) - (e.inNavigation
 /** Dijkstra over page templates. Returns the edges to follow, or null when unreachable. */
 export function route(pack: KnowledgePack, from: string, to: string): NavEdge[] | null {
   if (from === to) return [];
+  // A page that opens many kinds of record (a recent-activity feed) is a poor place to look for one kind:
+  // prefer that record's own list.
+  const kinds = new Map<string, Set<string>>();
+  for (const e of pack.nav) if (e.kind === "choice") (kinds.get(e.from) ?? kinds.set(e.from, new Set()).get(e.from)!).add(e.to);
+  const cost = (e: NavEdge) => edgeCost(e) + (e.kind === "choice" && (kinds.get(e.from)?.size ?? 0) >= 3 ? 2 : 0);
   const dist = new Map<string, number>([[from, 0]]);
   const prev = new Map<string, NavEdge>();
   const todo = new Set<string>([from]);
@@ -32,7 +37,7 @@ export function route(pack: KnowledgePack, from: string, to: string): NavEdge[] 
     todo.delete(cur);
     if (cur === to) break;
     for (const e of pack.nav.filter((x) => x.from === cur)) {
-      const d = dist.get(cur)! + edgeCost(e);
+      const d = dist.get(cur)! + cost(e);
       if (d < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, d); prev.set(e.to, e); todo.add(e.to); }
     }
   }

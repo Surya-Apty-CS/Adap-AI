@@ -14,7 +14,7 @@ import http from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, templateOf, writtenSteps } from "@adap/guide-core";
+import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, relatedProcesses, templateOf, writtenSteps } from "@adap/guide-core";
 import { connect, migrate, Store, type Db } from "@adap/persistence";
 import type { Answer, AppContent } from "@adap/shared";
 import { AnthropicProvider } from "./ai/anthropic.js";
@@ -174,6 +174,8 @@ export async function startAnswerServer(opts: {
           if (!fieldFirst && nothingFound()) await tryField();
         }
         // Sensitive-data minimisation: audit what was matched, not the question text.
+        // Taken to a field or page: also offer the workflows done with it, in the same balloon.
+        for (const n of [answer.navigate, ...(answer.navigateChoices ?? [])]) if (n && !n.related) { const r = relatedProcesses(pack, n); if (r.length) n.related = r; }
         await audit(principal, "ask", pack.appId, { matched: answer.matched?.processId ?? answer.docItems[0]?.id ?? null, answeredBy: answer.answeredBy });
         return send(res, 200, answer);
       }

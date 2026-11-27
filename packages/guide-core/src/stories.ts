@@ -13,10 +13,40 @@ const ACTION: Record<ProcessStory["steps"][number]["action"], GuideStepTemplate[
   click: "click", navigate: "click", fill: "fill", choose: "choose", select: "select", check: "check", read: "click",
 };
 
-export function storyToProcess(s: ProcessStory): ProcessGuide {
+/** "Click the invoice in the list", "Find the contact and click its name to open it": the user opens a record. */
+const OPENS_RECORD = /\b(click|open)\b/i;
+const NOT_OPENING = /\b(save|fill|form|filter|condition|tabs?)\b/i;
+
+/**
+ * The record page a list leads to: the next step's record page when the list links there, else the list's
+ * one record kind (several kinds: the one under the list's own path, e.g. /contacts/search → /contacts/details/{id}).
+ */
+function recordTemplateOf(nav: KnowledgePack["nav"], list: string, next: string | undefined): string | null {
+  const to = [...new Set(nav.filter((e) => e.kind === "choice" && e.from === list).map((e) => e.to))];
+  if (next && to.includes(next)) return next;
+  if (to.length === 1) return to[0]!;
+  const base = list.split("/").slice(0, -1).join("/");
+  const same = to.filter((t) => base && t.startsWith(base + "/"));
+  return same.length === 1 ? same[0]! : null;
+}
+
+export function storyToProcess(s: ProcessStory, nav: KnowledgePack["nav"] = []): ProcessGuide {
   let page = s.startPage;
-  const steps: GuideStepTemplate[] = s.steps.map((st) => {
+  const steps: GuideStepTemplate[] = s.steps.map((st, i) => {
     page = st.page ?? page;
+    // "Open the record from the list" written as a read step: make it a record pick, so the guide points at the
+    // list and moves on by itself when a record opens (instead of a balloon pointing at nothing).
+    if (st.action === "read" && !st.target && page !== "*" && !page.includes("{") && OPENS_RECORD.test(st.say) && !NOT_OPENING.test(st.say)) {
+      const next = s.steps.slice(i + 1).find((x) => x.page)?.page;
+      const rec = recordTemplateOf(nav, page, next);
+      if (rec) {
+        return {
+          id: `${s.id}-${st.id}`, kind: "choose-record", action: "click", instruction: st.say, ...(st.expect ? { detail: st.expect } : {}),
+          pageTemplate: page, required: !st.optional, ordering: "sequence", skipIfFilled: false,
+          completion: { kind: "url", urlTemplate: rec }, recordLinkTemplate: rec, status: "unverified",
+        };
+      }
+    }
     const detail = [
       st.expect,
       st.options?.length ? `Options: ${st.options.slice(0, 12).join(", ")}${st.options.length > 12 ? ", …" : ""}.` : "",
@@ -50,11 +80,26 @@ export function applyStories(pack: KnowledgePack, set: StorySet | null | undefin
   // Controls a page story describes become known fields of that page (for "where is …").
   const fields = [...pack.fields];
   for (const ps of set.pages) for (const a of ps.areas) for (const c of a.controls) {
-    const f = fields.find((x) => x.label.toLowerCase() === c.label.toLowerCase() && (!c.role || x.role === c.role));
-    if (f) { if (!f.pageTemplates.includes(ps.template)) f.pageTemplates = [...f.pageTemplates, ps.template]; }
+    const i = fields.findIndex((x) => x.label.toLowerCase() === c.label.toLowerCase() && (!c.role || x.role === c.role));
+    const f = fields[i];
+    if (f) { if (!f.pageTemplates.includes(ps.template)) fields[i] = { ...f, pageTemplates: [...f.pageTemplates, ps.template] }; } // a copy: the pack is shared
     else fields.push({ label: c.label, role: c.role ?? "button", pageTemplates: [ps.template] });
   }
-  const storyProcs = set.processes.map(storyToProcess);
+  const storyProcs = set.processes.map((s) => storyToProcess(s, pack.nav));
+  // Entry fields the stories name (Scheduled Date on a work ticket): known fields of their page, so
+  // "take me to …" finds them even when discovery only saw an unnamed control there.
+  for (const p of storyProcs) for (const st of p.steps) {
+    const label = st.target?.label?.trim();
+    if (!label || st.pageTemplate === "*" || !["fill", "choose", "select", "check"].includes(st.action)) continue;
+    const role = st.target?.role ?? st.element?.role ?? "textbox";
+    const i = fields.findIndex((x) => x.label.toLowerCase() === label.toLowerCase());
+    const f = fields[i];
+    if (f) {
+      if (f.pageTemplates.includes(st.pageTemplate)) continue;
+      fields[i] = { ...f, pageTemplates: [...f.pageTemplates, st.pageTemplate], ...(!f.element && st.element && st.element.name !== label ? { element: st.element } : {}) };
+    }
+    else fields.push({ label, role, pageTemplates: [st.pageTemplate], ...(st.element && st.element.name !== label ? { element: st.element } : {}) });
+  }
   const firstLabel = (p: ProcessGuide) => (p.steps[0]?.target?.label ?? p.steps[0]?.element?.name ?? "").trim().toLowerCase();
   // A story replaces a guide with the same id or title, and a discovered guide for the same form
   // (same start page, same first button), since it describes that form in people's words.

@@ -174,12 +174,20 @@ export async function pointAt(msg: Extract<ToContent, { type: "docs:point" }>): 
   if (!el && msg.label && msg.phase !== "missing" && window.top !== window) return false;
   if (!content) content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as AppContent | null;
   const tip = msg.tipId ? content?.tips.find((t) => t.id === msg.tipId) : undefined;
+  // Workflows done with this field or page: offered right here, so arriving isn't a dead end.
+  const related = msg.related ?? [];
+  const lines = el || !msg.label ? msg.lines : [...msg.lines.filter((l) => !l.startsWith("Here is ")), `I couldn't find **${msg.label}** on this page right now. It may be in a collapsed section or another tab, or you may not have access to it.`];
+  const withTip = !!(tip && el);
   balloon("point").showInfo(el, {
     title: msg.title,
-    lines: el || !msg.label ? msg.lines : [...msg.lines.filter((l) => !l.startsWith("Here is ")), `I couldn't find **${msg.label}** on this page right now. It may be in a collapsed section or another tab, or you may not have access to it.`],
+    lines: related.length ? [...lines, related.length === 1 ? "There's a guided workflow for this:" : "Guided workflows for this:"] : lines,
     buttons: [
-      ...(tip && el ? [{ label: "Show guidance", primary: true, onClick: () => { hide("point"); showTip(tip, el); } }] : []),
-      { label: "Close", ...(tip && el ? {} : { primary: true }), onClick: () => hide("point") },
+      ...(withTip ? [{ label: "Show guidance", primary: true, onClick: () => { hide("point"); showTip(tip!, el!); } }] : []),
+      ...related.map((r, i) => ({
+        label: `Guide me: ${r.title}`, ...(!withTip && i === 0 ? { primary: true } : {}),
+        onClick: () => { hide("point"); void chrome.runtime.sendMessage({ type: "guide:start-here", processId: r.processId }).catch(() => {}); },
+      })),
+      { label: "Close", ...(withTip || related.length ? {} : { primary: true }), onClick: () => hide("point") },
     ],
   });
   return !!el;

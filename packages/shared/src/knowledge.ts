@@ -342,6 +342,8 @@ export const Navigate = z.object({
   message: z.string().optional(),
   /** Selectors for the field, when its label can't be found by accessible name. */
   element: ElementRef.optional(),
+  /** Workflows that work on this field or page, offered in the same balloon ("Guide me: Edit an opportunity"). */
+  related: z.array(z.object({ processId: z.string(), title: z.string() })).optional(),
   /** The field sits in a tab or section that is closed on arrival: click this first (seen during discovery). */
   reveal: z.object({ label: z.string(), role: z.string(), element: ElementRef.optional() }).optional(),
   /**

@@ -5,7 +5,7 @@
 import type { Answer, KnowledgePack, Navigate } from "@adap/shared";
 import { matchDocs, type DocHit } from "./docs.js";
 import { matchIntent } from "./intent.js";
-import { findFieldNavigation, resolvePageNavigation } from "./fieldnav.js";
+import { findFieldNavigation, pageIsTheWholeQuestion, resolvePageNavigation } from "./fieldnav.js";
 import { planWorkflow, templateOf } from "./plan.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
@@ -87,7 +87,9 @@ export function answerQuestion(pack: KnowledgePack, question: string, pageUrl?: 
     // "new invoice" with no guide for it: open the page and point at its New button, before
     // trying single fields (a field named "Invoice" is not what a create question wants).
     const pageNav = resolvePageNavigation(pack, question, pageUrl);
-    const fieldNav = pageNav?.message ? null : findFieldNavigation(pack, question, pageUrl);
+    // A page named by all the question's words ("the invoices page", "payments") is the page, not a field.
+    const wholePage = !!pageNav && !pageNav.message && pageIsTheWholeQuestion(pack, question, pageNav);
+    const fieldNav = pageNav?.message || wholePage ? null : findFieldNavigation(pack, question, pageUrl);
     const nav = (pageNav?.message ? pageNav : null) ?? fieldNav?.best ?? (fieldNav?.choices.length ? null : pageNav);
     // Several fields fit about equally: offer them (each opens its page), no guessing.
     if (!nav && fieldNav?.choices.length) {

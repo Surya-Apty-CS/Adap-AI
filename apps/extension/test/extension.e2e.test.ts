@@ -228,6 +228,23 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await page.close();
   });
 
+  it("offers the workflow done with that field in the same balloon, and starts it from there", async () => {
+    const { page, tabId } = await openTab("/settings");
+    const a = await go(tabId, "Where do I set the contact type?");
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Contact Type");
+    const related = a.navigate?.related ?? [];
+    // The form's own workflow (Create an account) and the one that sets the same field elsewhere (Add a contact).
+    expect(related.map((r) => r.processId)).toEqual(expect.arrayContaining(["create-account", "add-contact-story"]));
+    expect(await pointText(page)).toMatch(/guided workflows? for this/i);
+    const guideMe = page.locator('[id="adap-doc-point"]').getByRole("button", { name: /^Guide me: / });
+    await expect.poll(() => guideMe.count()).toBe(related.length);
+    await guideMe.filter({ hasText: "Create an account" }).click();
+    await expect.poll(async () => (await session(tabId) as { status: string; processId?: string } | null)?.status, { timeout: 15_000 }).toBe("running");
+    expect((await session(tabId) as unknown as { processId: string }).processId).toBe("create-account");
+    await expect.poll(() => balloon(page).innerText().catch(() => ""), { timeout: 15_000 }).not.toBe(""); // the guide's first step balloon
+    await page.close();
+  });
+
   it("uses the record you're on for record pages, and offers the field's guidance", async () => {
     const { page, tabId } = await openTab("/opportunities/101");
     await go(tabId, "handover notes");

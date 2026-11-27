@@ -18,6 +18,8 @@ async function load() {
   }
   // Stories, coverage and reviewed labels come from the database (viewer started with --tenant); optional.
   D.review = await fetch("/data/review.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // Live guide check (optional): did the extension's balloon find each step on the real app?
+  D.check = await fetch("/data/guide-check.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   D.labelById = Object.fromEntries((D.review?.labels ?? []).map((l) => [l.elementId, l]));
   D.pageById = by(D.pages); D.elById = by(D.elements); D.selById = by(D.selectors);
   D.obsByInt = Object.fromEntries(D.observations.filter((o) => o.kind === "interaction").map((o) => [o.interactionId, o]));
@@ -51,18 +53,28 @@ function stories() {
   const st = (k) => STATUS[r.stories.status[k]] ?? STATUS.draft;
   const procs = [...r.stories.processes].sort((a, b) => (r.stories.status[`process:${a.id}`] === "approved" ? 0 : 1) - (r.stories.status[`process:${b.id}`] === "approved" ? 0 : 1) || a.title.localeCompare(b.title));
   const approved = procs.filter((p) => r.stories.status[`process:${p.id}`] === "approved").length;
-  const step = (x, i) => `<tr><td>${i + 1}</td><td>${esc(x.say).replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")}${x.optional ? ' <span class="chip">optional</span>' : ""}${x.repeatable ? ' <span class="chip">repeatable</span>' : ""}${x.expect ? `<br><span class="muted">→ ${esc(x.expect)}</span>` : ""}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ""}${x.options?.length ? `<br><span class="muted">Options: ${esc(x.options.join(", "))}</span>` : ""}</td>
-    <td>${esc(x.action)}</td><td>${x.target ? `${esc(x.target.role ?? "")} “${esc(x.target.label)}”${x.target.area ? `<br><span class="muted">in ${esc(x.target.area)}</span>` : ""}` : '<span class="muted">(user does it)</span>'}</td><td>${x.element?.selectors?.length ? '<span class="ok">selector + words</span>' : x.target ? '<span class="warn">words only</span>' : ""}</td></tr>`;
-  const card = (p) => `<details class="card"><summary><b>${esc(p.title)}</b> ${st(`process:${p.id}`)} <span class="chip">${esc(p.confidence ?? "")}</span> <span class="muted">${esc(p.startPage === "*" ? "any list page" : p.startPage)}</span></summary>
+  const live = (p, x) => {
+    const c = D.check?.stories?.[p.id]; if (!c) return '<span class="muted">not checked</span>';
+    const r = c.steps[x.id]; if (!r) return '<span class="muted">not reached</span>';
+    if (r.found) return r.kind === "choose-record" ? '<span class="ok">✓ list</span>' : '<span class="ok">✓ found</span>';
+    return x.target || x.element ? '<span class="bad">✗ not found</span>' : '<span class="muted">text only</span>';
+  };
+  const step = (p) => (x, i) => `<tr><td>${i + 1}</td><td>${esc(x.say).replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")}${x.optional ? ' <span class="chip">optional</span>' : ""}${x.repeatable ? ' <span class="chip">repeatable</span>' : ""}${x.expect ? `<br><span class="muted">→ ${esc(x.expect)}</span>` : ""}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ""}${x.options?.length ? `<br><span class="muted">Options: ${esc(x.options.join(", "))}</span>` : ""}</td>
+    <td>${esc(x.action)}</td><td>${x.target ? `${esc(x.target.role ?? "")} “${esc(x.target.label)}”${x.target.area ? `<br><span class="muted">in ${esc(x.target.area)}</span>` : ""}` : '<span class="muted">(user does it)</span>'}</td><td>${x.element?.selectors?.length ? '<span class="ok">selector + words</span>' : x.target ? '<span class="warn">words only</span>' : ""}</td><td>${live(p, x)}</td></tr>`;
+  const liveChip = (p) => { const c = D.check?.stories?.[p.id]; if (!c) return ""; const v = Object.values(c.steps); const bad = p.steps.filter((x) => (x.target || x.element) && c.steps[x.id] && !c.steps[x.id].found).length;
+    return `<span class="chip ${bad ? "warn" : "ok"}">live: ${v.filter((r) => r.found).length}/${p.steps.filter((x) => x.target || x.element || c.steps[x.id]?.kind === "choose-record").length} found</span>`; };
+  const card = (p) => `<details class="card"><summary><b>${esc(p.title)}</b> ${st(`process:${p.id}`)} ${liveChip(p)} <span class="chip">${esc(p.confidence ?? "")}</span> <span class="muted">${esc(p.startPage === "*" ? "any list page" : p.startPage)}</span></summary>
     <p>${esc(p.summary)}</p>${p.description ? `<p class="muted">${esc(p.description)}</p>` : ""}
     ${p.prerequisites?.length ? `<p><b>Before you start:</b> ${esc(p.prerequisites.join(" "))}</p>` : ""}
-    <table><tr><th>#</th><th>Step</th><th>Action</th><th>Target (on-screen words)</th><th>Found by</th></tr>${p.steps.map(step).join("")}</table>
+    <table><tr><th>#</th><th>Step</th><th>Action</th><th>Target (on-screen words)</th><th>Found by</th><th>Live check</th></tr>${p.steps.map(step(p)).join("")}</table>
+    ${D.check?.stories?.[p.id]?.note ? `<p class="muted">Live check: ${esc(D.check.stories[p.id].note)}</p>` : ""}
     ${p.outcome ? `<p><b>Outcome:</b> ${esc(p.outcome)}</p>` : ""}${p.tips?.length ? `<p><b>Tips:</b> ${esc(p.tips.join(" "))}</p>` : ""}
     ${p.questions?.length ? `<div class="warn"><b>Open questions:</b><ul>${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}
     <p class="muted">Asked as: ${esc((p.aliases ?? []).join(" · "))} · id <code>${esc(p.id)}</code></p></details>`;
   const pageCard = (p) => `<details class="card"><summary><b>${esc(p.name)}</b> ${st(`page:${p.template}`)} <code class="muted">${esc(p.template)}</code></summary><p>${esc(p.purpose)}</p>
     ${(p.areas ?? []).map((a) => `<h4>${esc(a.name)}</h4><p class="muted">${esc(a.purpose ?? "")}</p><table>${(a.controls ?? []).map((c) => `<tr><td>${esc(c.role ?? "")} “${esc(c.label)}”</td><td>${esc(c.meaning ?? "")}</td></tr>`).join("")}</table>`).join("")}</details>`;
   return `<div class="stats"><div class="stat"><b>${procs.length}</b>process stories</div><div class="stat"><b class="ok">${approved}</b>approved (served to users)</div><div class="stat"><b class="warn">${procs.length - approved}</b>drafts</div><div class="stat"><b>${r.stories.pages.length}</b>page stories</div></div>
+    ${D.check ? `<p class="muted">Live check ${esc(D.check.checkedAt)}: ${esc(D.check.how)}</p>` : ""}
     <p class="muted">Only approved stories are served to users. Approve with <code>pnpm stories approve --tenant … --app … [id …]</code>.</p>
     <h2>Processes</h2>${procs.map(card).join("")}<h2>Pages</h2>${r.stories.pages.map(pageCard).join("")}`;
 }

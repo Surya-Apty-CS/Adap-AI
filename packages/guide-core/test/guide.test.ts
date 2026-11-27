@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KnowledgePack, StorySet } from "@adap/shared";
-import { answerQuestion, applyStories, matchIntent, planToPage, planWorkflow, plain } from "../src/index.js";
+import { answerQuestion, applyStories, matchIntent, planToPage, planWorkflow, plain, relatedProcesses } from "../src/index.js";
 
 const pack = KnowledgePack.parse(JSON.parse(readFileSync(new URL("./fixtures/demo-knowledge.json", import.meta.url), "utf8")));
 const O = pack.origin;
@@ -205,6 +205,31 @@ describe("stories become guides with human targets", () => {
   it("names and describes pages, and indexes described controls", () => {
     expect(withStories.pages.find((x) => x.template === "/contacts")).toMatchObject({ purpose: "Everyone you deal with.", names: expect.arrayContaining(["People"]) });
     expect(answerQuestion(withStories, "where is export", at("/")).navigate).toMatchObject({ label: "Export", targetTemplate: "/contacts" });
+  });
+});
+
+describe("workflows related to a field the user was taken to", () => {
+  it("a process that works on the field, on its page, comes first", () => {
+    const r = relatedProcesses(pack, { label: "Stage", targetTemplate: "/opportunities/{id}/edit" });
+    expect(r[0]?.processId).toBe("edit-opportunity");
+    expect(r.map((x) => x.processId)).toContain("create-opportunity"); // same field, another page
+    expect(r.map((x) => x.processId)).not.toContain("create-account");
+  });
+  it("a page: the processes done there", () =>
+    expect(relatedProcesses(pack, { label: "Accounts", targetTemplate: "/accounts", pageOnly: true }).map((x) => x.processId)).toEqual(expect.arrayContaining(["create-account", "edit-account"])));
+  it("nothing related: nothing offered", () => expect(relatedProcesses(pack, { label: "Time Zone", targetTemplate: "/settings" })).toEqual([]));
+});
+
+describe("'open the record' steps become record picks", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [{ id: "view-account", title: "View an account", summary: "", description: "", startPage: "/accounts",
+    steps: [
+      { id: "1", say: "Find the account and click its name to open it.", action: "read" },
+      { id: "2", say: "Use the tabs to see each part.", action: "read" },
+    ], outcome: "", confidence: "medium" }] });
+  const p = applyStories(pack, set).processes.find((x) => x.id === "view-account")!;
+  it("points at the list and completes when a record opens; other read steps stay manual", () => {
+    expect(p.steps[0]).toMatchObject({ kind: "choose-record", recordLinkTemplate: "/accounts/{id}", completion: { kind: "url", urlTemplate: "/accounts/{id}" } });
+    expect(p.steps[1]).toMatchObject({ kind: "action", completion: { kind: "manual" } });
   });
 });
 

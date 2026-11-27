@@ -132,3 +132,27 @@ describe("hash routes and page-identifying query keys", () => {
       .toBe(at("/index.php?action=EditView&module=Accounts&record=42"));
   });
 });
+
+describe("the field the user named, not a near miss", () => {
+  // A form with "Status" fuzzy-close to "State", a label that repeats the page's own word, and a column header
+  // called "Field Name": the shapes that sent questions to the wrong field.
+  const props = KnowledgePack.parse({
+    ...demo,
+    pages: [...demo.pages, page("/app/properties", "Acme Ops | Properties", ["Properties"]), page("/app/properties/new", "Acme Ops | New Property", ["New Property"])],
+    nav: [...demo.nav, { from: demo.homeTemplate, to: "/app/properties", kind: "link", label: "Properties", inNavigation: true, observed: true }],
+    fields: [...demo.fields,
+      { label: "State", role: "combobox", pageTemplates: ["/app/properties/new"] },
+      { label: "Property Status", role: "combobox", pageTemplates: ["/app/properties/new"] },
+      { label: "Property Name", role: "textbox", pageTemplates: ["/app/properties/new"] },
+      { label: "Field Name", role: "columnheader", pageTemplates: ["/app/properties"] },
+      { label: "Property Types", role: "combobox", pageTemplates: ["/app/properties/new"] }],
+  });
+  it("'property status' is Property Status, though 'property' names the page and 'status' is close to 'state'", () =>
+    expect(findFieldNavigation(props, "where is the property status field", at("/settings")).best?.label).toBe("Property Status"));
+  it("'… field' in the question doesn't pick a column called Field Name", () =>
+    expect(findFieldNavigation(props, "where is the property name field", at("/settings")).best?.label).toBe("Property Name"));
+  it("a question that is the page's name opens the page, not a field sharing its word", () => {
+    expect(answerQuestion(props, "take me to the properties page", at("/settings")).navigate).toMatchObject({ targetTemplate: "/app/properties", pageOnly: true });
+    expect(answerQuestion(props, "take me to the property types field", at("/settings")).navigate?.label).toBe("Property Types");
+  });
+});
