@@ -104,7 +104,7 @@ describe("extension on the demo CRM", () => {
     await page.close();
   });
 
-  it("Guide me closes a modal left open over the page, then points at the first step", async () => {
+  it("Guide me closes the modal hiding the first step (not a panel beside it), then points at the step", async () => {
     const { page, tabId } = await openTab("/accounts/1");
     // Something the user left open: a full-screen modal with its own close button.
     await page.evaluate(() => {
@@ -113,12 +113,57 @@ describe("extension on the demo CRM", () => {
       m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center";
       m.innerHTML = `<div style="background:#fff;padding:24px"><h2>Tip of the day</h2><button aria-label="Close">×</button></div>`;
       m.querySelector("button")!.addEventListener("click", () => m.remove());
+      // And a small help panel in a corner, away from the target: it hides nothing, so it stays open.
+      const help = document.createElement("div");
+      help.id = "help"; help.setAttribute("role", "dialog");
+      help.style.cssText = "position:fixed;right:8px;bottom:8px;width:160px;height:60px;background:#fff;z-index:9998";
+      help.innerHTML = `<button aria-label="Close">×</button>`;
+      help.querySelector("button")!.addEventListener("click", () => help.remove());
+      document.body.append(help);
       document.body.append(m);
     });
     await start(tabId, "create-opportunity");
     await expect.poll(() => page.locator("#leftover").count(), { timeout: 10_000 }).toBe(0);
+    expect(await page.locator("#help").count()).toBe(1);
     await expectBalloon(page, "Click New Opportunity");
     await expect.poll(() => page.locator("adap-guide[data-kind=step]").getAttribute("data-anchored")).toBe("true");
+    await page.close();
+  });
+
+  it("a balloon left over the target doesn't count as hiding it: a side drawer stays open", async () => {
+    const { page, tabId } = await openTab("/accounts/1");
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll("a")].find((a) => a.textContent?.trim() === "New Opportunity")!.getBoundingClientRect();
+      const stale = document.createElement("adap-guide"); // an old balloon with its own shadow root, right over the target
+      stale.attachShadow({ mode: "open" }).innerHTML = `<div style="position:fixed;left:${t.left}px;top:${t.top}px;width:${t.width}px;height:${t.height}px"></div>`;
+      document.documentElement.append(stale);
+      const drawer = document.createElement("div");
+      drawer.id = "drawer"; drawer.setAttribute("role", "dialog"); drawer.setAttribute("aria-modal", "true");
+      drawer.style.cssText = "position:fixed;right:0;top:0;width:180px;height:100vh;background:#fff;z-index:9998";
+      drawer.innerHTML = `<button aria-label="Close">×</button>`;
+      drawer.querySelector("button")!.addEventListener("click", () => drawer.remove());
+      document.body.append(drawer);
+    });
+    await start(tabId, "create-opportunity");
+    await expectBalloon(page, "Click New Opportunity");
+    expect(await page.locator("#drawer").count()).toBe(1);
+    await page.close();
+  });
+
+  it("a full-screen overlay (no modal flag) over a target below the fold is closed", async () => {
+    const { page, tabId } = await openTab("/accounts/1");
+    await page.evaluate(() => {
+      const spacer = document.createElement("div"); spacer.style.height = "3000px"; document.body.prepend(spacer);
+      window.scrollTo(0, 0);
+      const o = document.createElement("div");
+      o.id = "overlay"; o.setAttribute("role", "dialog");
+      o.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9999";
+      o.innerHTML = `<button aria-label="Close">×</button>`;
+      o.querySelector("button")!.addEventListener("click", () => o.remove());
+      document.body.append(o);
+    });
+    await start(tabId, "create-opportunity");
+    await expect.poll(() => page.locator("#overlay").count(), { timeout: 10_000 }).toBe(0);
     await page.close();
   });
 

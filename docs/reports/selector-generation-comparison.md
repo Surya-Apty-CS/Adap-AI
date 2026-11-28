@@ -19,7 +19,7 @@ Headline results on the demo app (74 elements, real Chromium, page reloaded to c
 What this means:
 - The spec's selectors are **shorter and far less position-dependent**, so they survive layout changes better than our old structural paths.
 - Followed literally, the spec **anchors on random IDs** when an app generates them, because its default attribute order starts with `id` and it has no dynamic-value filter. On the demo app, "Opportunity Name" became `input[id="input-8346"]`, which breaks on every reload. Our opt-in filter fixes this. Section 6 recommends enabling it.
-- **Not yet measured on Salesforce:** the saved login expired before the comparison crawl could run (section 5.3).
+- **Not yet measured on the CRM test org:** the saved login expired before the comparison crawl could run (section 5.3).
 
 ## 2. How selection worked before this change
 
@@ -75,7 +75,7 @@ These were open decisions. Each was implemented under the stated assumption and 
 3. **Other candidates kept as ranked fallbacks.** The spec stores only the CSS selector. We still store and validate `test-id`, `id`, `name`, `aria-label` and `role-name` after the spec's selectors. The old `css-path` is no longer generated, since the spec's CSS replaces it; the enum value remains so older runs still load. The fallbacks are why the demo scenarios still pass when the spec's selector breaks on reload.
 4. **Target selection is a library for now.** Discovery scans enumerate elements directly, so section 4 is ready for the Studio picker but not exercised by scans.
 5. **The `class` attribute is always split.** Even when it contains line breaks, common in templated HTML, it is split into class names instead of becoming presence-only `[class]`. Presence-only applies to `class` only at ≥ 500 characters. The spec lists both rules without saying which wins.
-6. **XPath descendant test capped at 20 descendants**, and not nested (a descendant's own selector doesn't run the descendant test again). The spec sets no limit, and an uncapped version would be very slow on Salesforce-sized DOMs.
+6. **XPath descendant test capped at 20 descendants**, and not nested (a descendant's own selector doesn't run the descendant test again). The spec sets no limit, and an uncapped version would be very slow on CRM-sized DOMs.
 7. **Attribute names are escaped too** (the spec mentions values and class names only). This prevents invalid CSS for names like Vue's `:class`.
 8. **XPath literals pick a safe quote style**, or `concat()` when a value contains both quote types. XPath 1.0 has no escape syntax.
 9. **How stored selectors are executed** is outside the spec ("does not describe how a stored selector is later used"). We found that Playwright's CSS engine **looks inside open shadow roots**, while the spec's uniqueness test does not. The demo "Account" field got the spec selector `select`, which is unique in the light DOM, and Playwright matched a second `<select>` inside the Stage component. The executor now resolves elements in the page with the spec's own semantics (document query plus shadow-host chain) and acts on that exact element.
@@ -114,7 +114,7 @@ Four runs of the same app, all scenarios passing in each.
 
 The two reload breaks are "Opportunity Name" and "Close Date", whose IDs are randomised on every load.
 
-### 5.3 Salesforce
+### 5.3 CRM
 
 **Before** (crawl of 2026-10-28 08:23, old generator, 928 elements on 7 pages):
 
@@ -127,15 +127,15 @@ The two reload breaks are "Opportunity Name" and "Close Date", whose IDs are ran
 **After: not measured.** Both comparison crawls stopped at the login check because the saved session had expired. They stopped before touching the org. To produce the numbers, with no records created:
 
 ```bash
-pnpm sf:login
-npx tsx apps/discovery/src/cli/discover.ts --config salesforce --provider deterministic --skip-scenarios --out output-compare/sf-spec
-npx tsx apps/discovery/src/cli/discover.ts --config salesforce --provider deterministic --skip-scenarios --selector-exclude-dynamic --selector-shadow-root --out output-compare/sf-optin
+pnpm app:login --tenant <id> --app <appId>
+npx tsx apps/discovery/src/cli/discover.ts --tenant <id> --app <appId> --provider deterministic --skip-scenarios --out output-compare/sf-spec
+npx tsx apps/discovery/src/cli/discover.ts --tenant <id> --app <appId> --provider deterministic --skip-scenarios --selector-exclude-dynamic --selector-shadow-root --out output-compare/sf-optin
 ```
 
-What to expect, from the spec's rules and the earlier Salesforce data:
-- Salesforce uses native shadow DOM almost everywhere, so most elements get **no simplification** under spec 9.1. Their selectors will be full local climbs inside each component.
-- Salesforce generates IDs like `input-347`, so with the default priority list many selectors will anchor on them. Expect substantial reload breakage unless the dynamic filter is on.
-- Generation cost per page is unknown at Salesforce scale (900+ elements). The scan notes now record it.
+What to expect, from the spec's rules and the earlier CRM data:
+- CRM uses native shadow DOM almost everywhere, so most elements get **no simplification** under spec 9.1. Their selectors will be full local climbs inside each component.
+- CRM generates IDs like `input-347`, so with the default priority list many selectors will anchor on them. Expect substantial reload breakage unless the dynamic filter is on.
+- Generation cost per page is unknown at the CRM test org scale (900+ elements). The scan notes now record it.
 
 ### 5.4 Same elements, before and after (demo)
 
@@ -155,11 +155,11 @@ What to expect, from the spec's rules and the earlier Salesforce data:
 
 | Finding | Why it matters | Recommendation |
 |---|---|---|
-| Spec anchors on random IDs (default priority starts with `id`, no filter) | Breaks on reload for apps like Salesforce and the demo | **Enable `excludeDynamicSelectorValues` per app**, or add an equivalent rule to the spec |
+| Spec anchors on random IDs (default priority starts with `id`, no filter) | Breaks on reload for apps like CRM and the demo | **Enable `excludeDynamicSelectorValues` per app**, or add an equivalent rule to the spec |
 | Short selectors depend on what is absent at pick time (`select`, `button.danger`, `:nth-of-type(3)`) | A second matching element added later silently changes what the selector finds | Keep the semantic fallbacks and the reload/self-healing checks; consider requiring a minimum anchor |
 | Value stripping (`button[data-testid]`, `button[id]`) | Loses the meaningful value; any second element with that attribute breaks it | Consider exempting test-ID attributes from stripping |
 | Default priority ignores `data-testid` (`button.danger` was chosen) | Developer-provided test hooks are the most stable signal | Per-app priority list, e.g. `["data-testid", "name", "aria-label", "id", "class", "href", "src"]` |
-| No simplification inside shadow DOM (spec 9.1) | Long, layout-sensitive selectors inside every Lightning component | Evaluate `shadowSearchRoot: "shadow-root"` on Salesforce once the crawl can run |
+| No simplification inside shadow DOM (spec 9.1) | Long, layout-sensitive selectors inside every the CRM UI component | Evaluate `shadowSearchRoot: "shadow-root"` on the CRM test org once the crawl can run |
 | Uniqueness defined without piercing shadow DOM; Playwright pierces | The same string means different things to different engines | Already handled: the executor resolves with spec semantics (4.9) |
 | jQuery on `<select>` joins all option text into one "line" | Selectors like `select:contains("-- Select --ProspectingQualification…")` are long and data-dependent | Acceptable for an alternate format; don't rank it above CSS |
 

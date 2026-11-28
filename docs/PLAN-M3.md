@@ -41,7 +41,7 @@ Size: about 6,200 lines of TypeScript. Health on 2026-11-02: typecheck clean; un
 | Story | Deterministic baseline; optional AI suggestions (Claude) kept separate; validator rejects unknown IDs | `story/*`, `validate.ts` | Working |
 | Workflow ("process guide") | Steps with page, element ref, action, completion, skip-if-filled, ordering; navigation graph; catalog = admin approval | `shared/knowledge.ts`, `discovery/knowledge.ts` | Working; one version only (overwritten per run) |
 | Planner | Route from any page (Dijkstra), "already partway", off-site → goto, re-plan with completed steps | `packages/guide-core/src/plan.ts` | Working |
-| Execution (guided) | Balloons, element resolution by stored selectors (rank order), auto-skip filled fields, completion detection, re-plan on every navigation | `apps/extension/src/{background,content,overlay}.ts` | Working on the demo app; not yet hand-tested on Salesforce |
+| Execution (guided) | Balloons, element resolution by stored selectors (rank order), auto-skip filled fields, completion detection, re-plan on every navigation | `apps/extension/src/{background,content,overlay}.ts` | Working on the demo app; not yet hand-tested on the CRM test org |
 | Help widget | Side panel: question → explanation + steps + Guide me | `apps/extension/src/sidepanel.*` | Working |
 | AI | `AiStoryProvider` interface + Claude implementation (discovery); `AiAnswerer` (server, Claude-specific, no interface) | `discovery/story/*`, `server/src/ai.ts` | Partial; never run with a real key |
 | Persistence | JSON files per run; extension session in `chrome.storage.session` | `discovery/src/store.ts` | Prototype only |
@@ -108,7 +108,7 @@ Existing tests cover the current features. All the Module 5 scenarios are new.
 4. **Execution state lives only in the browser** (`chrome.storage.session`, cleared on browser restart). "Stop preserves progress", resume, audit and batch tracking all need server-side executions.
 5. **AI is not behind a port.** Each operation has to be re-implemented per provider, and there's no single place for validation, logging, cost tracking or rate limits.
 6. **The server is one `http.createServer` file.** That's fine for a POC, but there's no routing layer, auth, tenancy, input validation middleware, audit or config management, and it isn't built or packaged for deployment.
-7. **Automation in the user's browser runs into trusted-input limits.** Content scripts can set values and dispatch events, but Salesforce lookups only react to real keystrokes (we proved this in discovery). Reliable autocomplete needs one of: `chrome.debugger` trusted input, the application's API, or guided fallback. This is decision D1.
+7. **Automation in the user's browser runs into trusted-input limits.** Content scripts can set values and dispatch events, but CRM lookups only react to real keystrokes (we proved this in discovery). Reliable autocomplete needs one of: `chrome.debugger` trusted input, the application's API, or guided fallback. This is decision D1.
 8. **Voice in an MV3 side panel.** Microphone permission can't be requested directly from a side panel; it needs a one-time permission page or an offscreen document. This is solvable, but an architectural detail.
 9. **No AI key exists.** Every AI operation needs a deterministic fallback that is clearly labelled as such (not presented as AI), and AI paths can only be tested with recorded or fake model responses until a key is provided.
 10. **Shared layout elements are duplicated per page** (each nav link is a separate element on every page). This is acceptable, but cross-workflow element reuse (spec 1.2) needs a page-independent "element descriptor" concept.
@@ -157,8 +157,8 @@ apps/discovery          knowledge builder emits ElementDescriptors + page finger
 | **2e** Scenario C | Change classification (minor vs major), minor → recover; major → ask the user, record the adaptation as a new workflow version |
 | **3** Autocomplete | Input schemas, extraction (deterministic + AI port), review screen, executor, confirmation gate, single-record then batch with per-record status and idempotency keys; voice behind a provider interface (browser Web Speech first) |
 | **4** Discovery | "Where is X / take me to Y": element index search, highlight, route-then-highlight |
-| **5** Platform | AI provider registry (Claude adapter + OpenAI-compatible interface), repositories (file adapter for dev/tests, Postgres adapter), executions/audit/cost logging, auth + tenant isolation, rate limits, config; capability-based execution (API → browser → guided) with a Salesforce REST adapter interface |
-| **6** Stabilization | Module 5 test matrix, regression runs on demo + Salesforce |
+| **5** Platform | AI provider registry (Claude adapter + OpenAI-compatible interface), repositories (file adapter for dev/tests, Postgres adapter), executions/audit/cost logging, auth + tenant isolation, rate limits, config; capability-based execution (API → browser → guided) with a CRM REST adapter interface |
+| **6** Stabilization | Module 5 test matrix, regression runs on demo + CRM |
 
 ## 7. Files expected to change
 
@@ -179,12 +179,12 @@ apps/discovery          knowledge builder emits ElementDescriptors + page finger
 
 | # | Decision |
 |---|---|
-| D1 | **Automate clicks and field input in the page** (content-script execution), for non-Salesforce customer apps. Fields that can't be driven reliably fall back to guided mode for that step |
+| D1 | **Automate clicks and field input in the page** (content-script execution), for non-CRM customer apps. Fields that can't be driven reliably fall back to guided mode for that step |
 | D2 | **Postgres.** Setup guide: [SETUP-POSTGRES.md](SETUP-POSTGRES.md) (Docker local, Neon free cloud, or embedded PGlite). Implemented: migrations, repositories, versioned knowledge/workflows, executions, audit, AI cost log |
 | D3 | **Claude** (Anthropic API key, separate from a claude.ai subscription) for every AI task, behind the `AiProvider` port. Rule-based fallbacks until the key is set |
 | D4 | **Tenant API keys now** (hashed, revocable); OIDC/SSO later through the `AuthProvider` interface |
 | D5 | **Browser Web Speech API first**, behind a provider interface |
-| D6 | **No Salesforce API.** The capability-based strategy stays (API → browser → guided), with no Salesforce adapter |
+| D6 | **No CRM API.** The capability-based strategy stays (API → browser → guided), with no CRM adapter |
 
 **New test target: a customer sandbox.** Needs a discovery config (URL, login, processes), stored in the database per tenant.
 
@@ -192,15 +192,15 @@ apps/discovery          knowledge builder emits ElementDescriptors + page finger
 
 | # | Decision | Options | My recommendation |
 |---|---|---|---|
-| **D1** | How Autocomplete types into the app | (a) content-script events: no extra permission, but fails on fields that need real keystrokes (Salesforce lookups); (b) `chrome.debugger` trusted input: reliable, but shows a "debugging this browser" bar and needs a scary permission; (c) application API (Salesforce REST): most reliable, needs an OAuth connected app | **(c) for Salesforce, (a) with per-field fallback to guided mode elsewhere**; (b) only as an opt-in admin build |
+| **D1** | How Autocomplete types into the app | (a) content-script events: no extra permission, but fails on fields that need real keystrokes (CRM lookups); (b) `chrome.debugger` trusted input: reliable, but shows a "debugging this browser" bar and needs a scary permission; (c) application API (CRM REST): most reliable, needs an OAuth connected app | **(c) for the CRM test org, (a) with per-field fallback to guided mode elsewhere**; (b) only as an opt-in admin build |
 | **D2** | Database | Postgres (Docker is installed locally) vs SQLite for the POC | **Postgres**, as in the original POC; a file adapter stays for tests |
 | **D3** | AI provider and key | Claude (default per POC), OpenAI, other | Claude adapter now; OpenAI-compatible interface only. **Recovery, extraction and semantic search run on deterministic fallbacks until a key is provided.** These are clearly labelled and not presented as AI |
 | **D4** | Authentication and tenants | API key per tenant for the extension (POC) vs SSO/OIDC now | Tenant API keys now; OIDC interface defined, implemented when an identity provider is chosen |
 | **D5** | Voice | Browser Web Speech API (free, Chrome/Edge) vs a cloud STT provider | **Web Speech API first** behind a `SpeechProvider` interface |
-| **D6** | Salesforce API integration | Create a connected app in the dev org for REST access? | Yes, if you want API-first execution for Salesforce in Phase 5 |
+| **D6** | CRM API integration | Create a connected app in the dev org for REST access? | Yes, if you want API-first execution for the CRM test org in Phase 5 |
 
 ## 9. Baseline before changes
 
 - Typecheck clean; unit 100/100 (1.3 s).
-- e2e: 9/9 passed in 111 s on 2026-11-02 (unloaded machine). This confirms that the 2026-10-29 timeouts were machine load, not regressions from the Salesforce fixes.
-- Salesforce: create account/opportunity verified; edit flows verified via "Show more actions → Edit". The last three discovery fixes (redirect aliases, datatable record picks, tip fallback) still need one `pnpm discover:sf` after `pnpm sf:login`.
+- e2e: 9/9 passed in 111 s on 2026-11-02 (unloaded machine). This confirms that the 2026-10-29 timeouts were machine load, not regressions from the CRM fixes.
+- CRM: create account/opportunity verified; edit flows verified via "Show more actions → Edit". The last three discovery fixes (redirect aliases, datatable record picks, tip fallback) still need one `pnpm discover --tenant <id> --app <appId>` after `pnpm app:login --tenant <id> --app <appId>`.

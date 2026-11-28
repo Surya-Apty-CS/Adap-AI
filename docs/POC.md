@@ -8,7 +8,7 @@
 ## 1. What we are building (one paragraph)
 
 A browser extension that **learns an application by itself** and then **guides users through any process in it**.
-Phase 1 ("Learn"): the extension walks the application — every frame, cross-origin iframe, shadow root — finds interactive elements, safely interacts with them, observes what happens, and writes a structured **Application Story**: pages, elements, transitions, and processes like "Create an Opportunity in Salesforce".
+Phase 1 ("Learn"): the extension walks the application — every frame, cross-origin iframe, shadow root — finds interactive elements, safely interacts with them, observes what happens, and writes a structured **Application Story**: pages, elements, transitions, and processes like "Create an Opportunity in the CRM test org".
 Phase 2 ("Guide"): a user opens the side panel and types what they want. The AI maps the request to a known process, builds a **dynamic workflow from the page the user is on right now**, and guides them step by step with on-screen highlights.
 Phase 3 ("Improve"): every guided session is observed. Steps users skip without failing get demoted, alternative paths users discover get promoted, and selectors that break get repaired. Guidance gets better with use.
 
@@ -94,7 +94,7 @@ Each frame's content agent only knows its own DOM. To build one logical tree:
 
 ## 4. Hard problem #2 — A selector that survives reloads
 
-Salesforce Lightning is the canonical worst case: IDs like `input-347` change every load, classes are framework-generated, components are nested inside shadow roots and sometimes iframes. **No single selector is reliable.** So we store a **fingerprint** — many weak signals — and *match* instead of *query*.
+The CRM test org's UI is the canonical worst case: IDs like `input-347` change every load, classes are framework-generated, components are nested inside shadow roots and sometimes iframes. **No single selector is reliable.** So we store a **fingerprint** — many weak signals — and *match* instead of *query*.
 
 ### 4.1 Fingerprint contents
 ```jsonc
@@ -115,13 +115,13 @@ Salesforce Lightning is the canonical worst case: IDs like `input-347` change ev
     { "s": "aria",    "role": "textbox", "name": "Opportunity Name",           "w": 0.90 },
     { "s": "label",   "text": "Opportunity Name",                              "w": 0.85 },
     { "s": "attr",    "v": "input[name='Name']",                               "w": 0.80 },
-    { "s": "css",     "v": "records-record-layout-item[field-label='Opportunity Name'] input", "w": 0.70 },
+    { "s": "css",     "v": "x-layout-item[field-label='Opportunity Name'] input", "w": 0.70 },
     { "s": "textpath","v": "dialog 'New Opportunity' > section 'Opportunity Information' > textbox", "w": 0.65 }
   ],
-  "framePath":  [ { "iframe": { "title": "accessibility title", "srcPattern": "/lightning/*" } } ],
-  "shadowPath": [ "one-record-action-flexipage", "records-record-layout-item", "lightning-input" ],
+  "framePath":  [ { "iframe": { "title": "accessibility title", "srcPattern": "/app/*" } } ],
+  "shadowPath": [ "x-record-action", "x-layout-item", "x-input" ],
   "ancestry": [                              // up to the nearest landmark / dialog / form, stable attrs only
-    { "tag": "lightning-input", "attrs": { "data-field": "Name" } },
+    { "tag": "x-input", "attrs": { "data-field": "Name" } },
     { "tag": "records-record-layout-section", "text": "Opportunity Information" },
     { "role": "dialog", "name": "New Opportunity" }
   ],
@@ -154,7 +154,7 @@ During exploration, **load each page state twice** and diff the attributes of ma
 URLs are not enough. SPA routes change without reloads, the same URL can show a list or a modal, and record IDs differ per record.
 
 **PageState identity = URL template + state landmarks.**
-- **URL template:** normalize volatile parts. Salesforce `/lightning/r/Opportunity/006Ht00000A1b2cXYZ/view` becomes `/lightning/r/Opportunity/{recordId}/view` (15/18-char Salesforce IDs, UUIDs, numeric IDs, dates).
+- **URL template:** normalize volatile parts. CRM `/app/r/Opportunity/006Ht00000A1b2cXYZ/view` becomes `/app/r/Opportunity/{recordId}/view` (15/18-char CRM IDs, UUIDs, numeric IDs, dates).
 - **Landmarks:** visible dialog title, active tab, main heading, breadcrumb, form name.
 - **Structural hash:** SimHash of the tag/role skeleton of the main region. Tolerates small differences, distinguishes different layouts.
 - `pageStateId = hash(urlTemplate + sorted(landmarks))`; structural hash is the tie-breaker.
@@ -387,18 +387,18 @@ Prices from Anthropic's list price table (Oct 2026): Haiku 5.5 $0.10 / $0.50, Op
 
 ## 14. POC scope and milestones
 
-**POC target:** one real app (**Salesforce Developer Edition**, free sandbox) plus a local **"Gauntlet" fixture app** that contains every hard case (nested + cross-origin iframes, open + closed shadow roots, dynamic IDs, SPA routing, modals, dependent picklists).
+**POC target:** one real app (**a CRM developer test org**, free sandbox) plus a local **"Gauntlet" fixture app** that contains every hard case (nested + cross-origin iframes, open + closed shadow roots, dynamic IDs, SPA routing, modals, dependent picklists).
 
-**POC success = one sentence:** *A user on any Salesforce page types "create an opportunity", and the extension correctly guides them to a saved Opportunity using a story it learned without anyone authoring it.*
+**POC success = one sentence:** *A user on any CRM page types "create an opportunity", and the extension correctly guides them to a saved Opportunity using a story it learned without anyone authoring it.*
 
 | # | Milestone | Proves | Exit criteria |
 |---|---|---|---|
 | M0 | Repo, tooling, Gauntlet fixture app | Foundation | `pnpm dev` loads extension; Gauntlet served on 2 origins |
 | M1 | Deep DOM scanner | We can see everything | Lists 100% of interactive elements in Gauntlet across all frames/shadow roots; debug overlay draws boxes |
-| M2 | Fingerprint + matcher | Stable identity | ≥ 95% re-find after reload on Gauntlet and Salesforce; 0 wrong matches |
+| M2 | Fingerprint + matcher | Stable identity | ≥ 95% re-find after reload on Gauntlet and CRM; 0 wrong matches |
 | M3 | PageState identity | We know where we are | Same state recognized across records; different modals distinguished |
 | M4 | Demonstration recorder | First story fast | Record "Create Opportunity" once → valid Process JSON |
-| M5 | Safe explorer | Autonomous learning | Builds state graph of Salesforce Sales app with zero mutating clicks |
+| M5 | Safe explorer | Autonomous learning | Builds state graph of the CRM test org Sales app with zero mutating clicks |
 | M6 | AI labeling + process synthesis | Auto-written stories | ≥ 80% of synthesized processes validated by replay; matches M4 recording |
 | M7 | Side panel + planner + overlay | End-to-end guidance | The success sentence above works from 3 different starting pages |
 | M8 | Telemetry + scoring v1 | Learning loop | Pre-filled field auto-skipped; a repeatedly skipped optional step gets demoted |
@@ -410,7 +410,7 @@ Prices from Anthropic's list price table (Oct 2026): Haiku 5.5 $0.10 / $0.50, Op
 | # | Question | Decision | Impact on design |
 |---|---|---|---|
 | 1 | Browsers | **Chrome and Edge** | Both are Chromium, one build. Side Panel API works in both. Firefox/Safari out of scope. |
-| 2 | First target app | **Salesforce** | POC targets a Salesforce Developer Edition org plus the Gauntlet fixture. |
+| 2 | First target app | **CRM** | POC targets a CRM developer test org plus the Gauntlet fixture. |
 | 3 | Crawl environment | **Sandbox only** | Explorer runs only on instances registered as sandbox, so mutating clicks (Save, Create) are allowed there. Production users only get guidance, never exploration. Passive learning still runs in production (read-only observation). |
 | 4 | Story review | **Admin approves** | Add a review queue: synthesized processes are `draft` until an admin publishes them. Admin can edit titles, steps, and risk labels. |
 | 5 | Guide vs "do it for me" | **Guide only for now** | No action execution in the Guide runtime. The workflow format already supports execution, so the upgrade is additive. |
@@ -419,7 +419,7 @@ Prices from Anthropic's list price table (Oct 2026): Haiku 5.5 $0.10 / $0.50, Op
 
 **Consequence of 3 + 7:** a story learned in a customer's sandbox is published to *that same customer's* production users. Sandbox and production are two instances of one org, linked by the admin.
 
-**New open question:** Salesforce sandboxes can differ from production (fields or layouts added later). Plan: the guide's self-healing matcher plus passive learning in production detect drift, and the admin is alerted when `processHealth` drops.
+**New open question:** CRM sandboxes can differ from production (fields or layouts added later). Plan: the guide's self-healing matcher plus passive learning in production detect drift, and the admin is alerted when `processHealth` drops.
 
 ---
 

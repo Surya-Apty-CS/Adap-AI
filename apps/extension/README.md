@@ -4,7 +4,7 @@ Stays on top of the client's application. The side panel answers "how do I…?" 
 
 | File | Role |
 |---|---|
-| `src/manifest.json` | Permissions: side panel, storage, tabs, webNavigation. Hosts: localhost, `*.force.com`, `*.salesforce.com`. Content script in **all frames** |
+| `src/manifest.json` | Permissions: side panel, storage, tabs, webNavigation. Hosts: localhost in the source; `pnpm ext:build --tenant <id>` adds that tenant's application origins from the database. Content script in **all frames** |
 | `src/background.ts` | Guide session per tab (in `chrome.storage.session`), calls the answer server, re-plans after every navigation (including SPA route changes), detects completion |
 | `src/content.ts` | Finds the step's element with the stored selectors (spec semantics, plus a synthetic-shadow fallback), auto-skips filled fields, shows the balloon, detects when the step is done |
 | `src/overlay.ts` | Balloon: highlight ring + card (Done / Skip / Stop) in its own shadow root |

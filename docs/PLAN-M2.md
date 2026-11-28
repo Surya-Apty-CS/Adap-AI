@@ -34,7 +34,7 @@
 | 2.3 | Answer server (deterministic + optional Claude Haiku 5.5) | Done |
 | 2.4 | Extension: side panel, background guide session, balloons, completion detection, re-plan on navigation | Done |
 | 2.5 | End-to-end test with the extension loaded in Chromium on the demo app | Done |
-| 2.6 | Salesforce: create + edit scenarios, catalog, knowledge pack, manual test in your Chrome | Config and draft catalog ready; needs your `pnpm sf:login`, then `pnpm discover:sf` |
+| 2.6 | CRM: create + edit scenarios, catalog, knowledge pack, manual test in your Chrome | Config and draft catalog ready; needs your `pnpm app:login --tenant <id> --app <appId>`, then `pnpm discover --tenant <id> --app <appId>` |
 | 2.7 | Learning loop: record skipped / repeated steps, re-rank paths | Later |
 
 ## What I need from you
@@ -42,8 +42,8 @@
 | # | Item | Why | Blocking? |
 |---|---|---|---|
 | 1 | **Your process list:** the 5–10 tasks your users ask about most (beyond create/edit opportunity) | Each needs an approved scenario so its steps are observed, not guessed | Only for coverage beyond create/edit |
-| 2 | **Business text:** your definitions (what an opportunity, stage or account means *in your company*), field rules, tips | Explanations should match your process, not generic Salesforce docs. I've drafted generic text marked "draft" | No; draft text works until replaced |
-| 3 | **`pnpm sf:login`** again (the session expired) | Discovery must observe the edit flow in your org | Blocks 2.6 |
+| 2 | **Business text:** your definitions (what an opportunity, stage or account means *in your company*), field rules, tips | Explanations should match your process, not generic CRM docs. I've drafted generic text marked "draft" | No; draft text works until replaced |
+| 3 | **`pnpm app:login --tenant <id> --app <appId>`** again (the session expired) | Discovery must observe the edit flow in your org | Blocks 2.6 |
 | 4 | **Permission to edit a test record** in the dev org during discovery | The edit scenario changes one field on an "Adap Test Opportunity" record | Blocks 2.6 |
 | 5 | **Anthropic API key** (optional) | Better intent matching and natural explanations; without it, answers come from the catalog | No |
 | 6 | **Install and try the extension** in Chrome/Edge (load unpacked, steps in README) | Real-user check: balloon placement, wording, speed | For sign-off |

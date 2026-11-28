@@ -3,7 +3,7 @@
 - **Date:** 2026-10-19
 
 ## Context
-Apps like Salesforce regenerate IDs and classes on every load. A single CSS/XPath selector breaks.
+Apps like large CRMs regenerate IDs and classes on every load. A single CSS/XPath selector breaks.
 
 ## Options
 1. Single "best" selector (generated CSS/XPath).

@@ -1,5 +1,6 @@
 /**
- * Before a guide starts: close the app's open modals and pop-ups that would hide its balloon. Application-neutral:
+ * Before a guide starts: close the app's open modals and pop-ups that hide the guide's first target (only those).
+ * Application-neutral:
  * dialogs by ARIA role (dialog, alertdialog, aria-modal) and the native <dialog>, plus the app's own popup panels from
  * its UI profile (database).
  *
@@ -67,11 +68,74 @@ const escape = (target: EventTarget) => {
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A blocking window: aria-modal, or a native <dialog> opened as modal. Its backdrop covers the whole page. */
+const isModal = (win: Element) => win.getAttribute("aria-modal") === "true" || (() => { try { return win.matches(":modal"); } catch { return false; } })();
+
+/** The element drawn at a point, through shadow roots. */
+function hitAt(x: number, y: number): Element | null {
+  // Our own balloon is never what covers the target (its shadow root would hide that from `closest`).
+  let hit = document.elementsFromPoint(x, y).find((e) => e.localName !== "adap-guide") ?? null;
+  for (let i = 0; hit?.shadowRoot && hit.localName !== "adap-guide" && i < 20; i++) {
+    const inner = hit.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+  return hit;
+}
+
 /**
- * Close what's open, except windows `keep` says the guide needs and windows with unsaved input. A few rounds:
+ * Is the guide's target hidden, and by which windows? Hidden: what's drawn at the target's centre isn't the target
+ * (or inside it). A window hides it when that point is inside the window, when the window overlaps the target, or
+ * when it blocks the whole page (a modal, or a full-screen overlay). A target scrolled out of view counts as hidden
+ * only behind such a window: scrolling won't get past it.
+ */
+/** Covers (nearly) the whole viewport: a full-page overlay, modal-flagged or not. */
+const coversViewport = (w: Element) => { const r = w.getBoundingClientRect(); return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9; };
+/** A window that blocks the whole page: a modal, or a full-screen overlay. */
+const blocking = (w: Element) => isModal(w) || coversViewport(w);
+
+export function targetCover(target: Element, extra: string[] = []) {
+  const point = () => {
+    const r = target.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    return x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight ? { x, y, r } : { x: NaN, y: NaN, r };
+  };
+  const coveringHit = () => {
+    const p = point();
+    if (!p || Number.isNaN(p.x)) return null;
+    const hit = hitAt(p.x, p.y);
+    return hit && !holds(target, hit) && !ours(hit) ? hit : null;
+  };
+  return {
+    hidden: () => {
+      const p = point();
+      if (!p) return false;
+      if (Number.isNaN(p.x)) return openPopups(extra).some(blocking);
+      return !!coveringHit();
+    },
+    hides: (win: Element) => {
+      const p = point();
+      if (!p) return false;
+      if (Number.isNaN(p.x)) return blocking(win);
+      const hit = coveringHit();
+      if (!hit) return false;
+      const w = win.getBoundingClientRect();
+      const overlaps = w.left < p.r.right && p.r.left < w.right && w.top < p.r.bottom && p.r.top < w.bottom;
+      return holds(win, hit) || overlaps || blocking(win);
+    },
+  };
+}
+
+/**
+ * Close only the windows that hide the guide's target (`targetHidden` / `hidesTarget`), and none of those `keep`
+ * says the guide needs or that hold unsaved input. Stops as soon as the target can be seen. A few rounds:
  * closing one can uncover another (a menu behind a dialog).
  */
-export async function closePopups(opts: { keep: (win: Element) => boolean; unsaved: (win: Element) => boolean; extra?: string[]; settleMs?: number }): Promise<ClearResult> {
+export async function closePopups(opts: {
+  keep: (win: Element) => boolean; unsaved: (win: Element) => boolean;
+  targetHidden: () => boolean; hidesTarget: (win: Element) => boolean; extra?: string[]; settleMs?: number;
+}): Promise<ClearResult> {
   const settle = opts.settleMs ?? 350;
   const res: ClearResult = { closed: 0, keptForGuide: 0, keptUnsaved: 0, left: 0 };
   const skip = new Set<Element>();
@@ -79,12 +143,16 @@ export async function closePopups(opts: { keep: (win: Element) => boolean; unsav
   // topmost window), so it's never sent while one of these is still showing.
   const protectedWins = new Set<Element>();
   const protectedShowing = () => [...protectedWins].some((w) => w.isConnected && shown(w));
-  for (const w of openPopups(opts.extra)) if (opts.keep(w) || opts.unsaved(w) || hasFrame(w)) protectedWins.add(w); // before anything is closed
+  // Windows that don't hide the target (a help panel beside it) are left alone, so they are protected too.
+  if (!opts.targetHidden()) return res;
+  for (const w of openPopups(opts.extra)) if (opts.keep(w) || opts.unsaved(w) || hasFrame(w) || !opts.hidesTarget(w)) protectedWins.add(w); // before anything is closed
   for (let round = 0; round < 4; round++) {
     const open = openPopups(opts.extra).filter((w) => !skip.has(w));
     if (!open.length) break;
     let progressed = false;
     for (const win of open) {
+      if (!opts.targetHidden()) break; // visible now: nothing more to close
+      if (!opts.hidesTarget(win)) { skip.add(win); protectedWins.add(win); continue; }
       if (opts.keep(win)) { skip.add(win); protectedWins.add(win); res.keptForGuide++; continue; }
       if (opts.unsaved(win)) { skip.add(win); protectedWins.add(win); res.keptUnsaved++; continue; }
       if (hasFrame(win)) { skip.add(win); protectedWins.add(win); continue; } // counted in `left`
@@ -95,8 +163,8 @@ export async function closePopups(opts: { keep: (win: Element) => boolean; unsav
       if (win.isConnected && shown(win) && win instanceof HTMLDialogElement) { try { win.close(); } catch { /* not closable */ } await wait(50); }
       if (!win.isConnected || !shown(win)) { res.closed++; progressed = true; } else skip.add(win);
     }
-    if (!progressed) break;
+    if (!progressed || !opts.targetHidden()) break;
   }
-  res.left = openPopups(opts.extra).filter((w) => !opts.keep(w)).length;
+  res.left = opts.targetHidden() ? openPopups(opts.extra).filter((w) => !opts.keep(w) && opts.hidesTarget(w)).length : 0;
   return res;
 }

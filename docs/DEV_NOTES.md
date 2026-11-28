@@ -36,7 +36,7 @@ Big, hard-to-reverse choices also get an ADR in [decisions/](decisions/).
 
 ## 2026-10-19 — Open questions answered; POC updated to v0.2
 **What:** Recorded the seven decisions in POC.md §15 and updated the sections they affect: §6.2 (sandbox-only explorer), §10 (cost-first model choice and free options), §12 (strict org isolation).
-**How:** Chrome + Edge, Salesforce first, sandbox-only exploration, admin approval of stories, guide-only runtime, Claude at the lowest cost that works, and no cross-org data.
+**How:** Chrome + Edge, CRM first, sandbox-only exploration, admin approval of stories, guide-only runtime, Claude at the lowest cost that works, and no cross-org data.
 **Why:** Haiku 5.5 costs about 1/40th of Opus 5.5 per token, and most of our AI tasks are classification or choosing from short lists. Opus 5.5 is kept only for process synthesis, which runs once per app, so its cost stays small. Isolation is enforced with Postgres Row-Level Security, so a bug in application code can't leak data across orgs.
 **Alternatives considered:** Local open models as the production LLM (free, but weaker structured output and we would host GPUs); paid embeddings API (unnecessary at POC scale); app-level-only tenant filtering (one missed WHERE clause leaks data, so we use RLS as a second wall).
 **Why no alternative / why not build one:** n/a.
@@ -59,7 +59,7 @@ Big, hard-to-reverse choices also get an ADR in [decisions/](decisions/).
 | `packages/dom-engine/src/analyze.ts` | `scanDocument()`: interactive elements, roles, names, ARIA, stable attrs, context, visibility, state, selector candidates; `checkSelectors()` for reload checks | The core of "seeing" a page. Pure browser code, so the extension can reuse it later. |
 | `…/roles.ts`, `accessible-name.ts` | Implicit ARIA roles, simplified accessible-name algorithm | Element meaning comes from what a user or screen reader sees, not from CSS classes. |
 | `…/stability.ts` | Dynamic-value heuristics (`input-4821`, hashes, UUIDs), sensitive-field detection | Keeps random IDs out of selectors. Keeps passwords and tokens out of the data entirely. |
-| `…/traverse.ts` | Deep walk through open shadow roots, plus closed roots via the shim | Modern apps (Salesforce LWC) hide controls inside shadow DOM. |
+| `…/traverse.ts` | Deep walk through open shadow roots, plus closed roots via the shim | Modern apps (web components) hide controls inside shadow DOM. |
 | `…/selectors.ts` | Builds candidates (test-id, id, name, aria-label, role-name, css-path) and validates each one: match count, and whether it hits the right element | Identity and location are separate. Each address is checked, not trusted. |
 | `…/shadow-shim.ts` | Init script that wraps `attachShadow` to remember closed roots | Closed roots are otherwise invisible to page JS. |
 | `…/text.ts` | Whitespace cleanup, PII masking (email, phone, long tokens), URL sanitizing (query values → `*`) | Privacy by default on every string we persist. |
@@ -114,36 +114,36 @@ Big, hard-to-reverse choices also get an ADR in [decisions/](decisions/).
 
 ---
 
-## 2026-10-27 — Salesforce support for the Milestone 1 pipeline
+## 2026-10-27 — CRM support for the Milestone 1 pipeline
 
-**What:** The same discovery test can now target a Salesforce Lightning org: `pnpm sf:login` once, then `pnpm discover:sf`.
+**What:** The same discovery test can now target a CRM test org: `pnpm crm:login` once, then `pnpm discover:crm`.
 
 **How (files):**
 | File | Change | Why |
 |---|---|---|
-| `apps/discovery/src/salesforce.config.ts` | Org URL, Sales-tab routes, deny list (logout, Setup, delete…), spinner selectors, 15 s timeouts, three scenarios | Salesforce scope and permissions as reviewable data |
-| `apps/discovery/src/configs.ts`, `cli/discover.ts` | `--config demo|salesforce` | The CLI was hard-wired to the demo |
-| `apps/discovery/src/cli/sf-login.ts` | Opens a visible browser; you log in (MFA ok); session saved to `.auth/salesforce.json` (mode 600, git-ignored) | No password ever passes through our code or chat |
-| `apps/discovery/src/pipeline.ts` | Loads the saved session; stops with an instruction if Salesforce redirects to login; closes popup tabs | Fail fast and clearly on an expired session |
-| `browser.ts` `settle()` | Also waits for configured spinners to disappear (max 15 s) | Lightning keeps long-polling connections open, so "network idle" alone is unreliable |
-| `shared/model.ts`, `observe.ts` | New actions `choose` (custom combobox → option) and `lookup` (type → pick suggestion) | Lightning's Stage and Account fields are not native `<select>`s |
-| `values.ts` | `{{run}}` and `{{date:+N}}` placeholders; date format read from Salesforce (`$A.get("$Locale.shortDateFormat")`), else M/d/yyyy | Unique record names per run; dates typed in the user's locale |
+| `apps/discovery/src/crm.config.ts` | Org URL, Sales-tab routes, deny list (logout, Setup, delete…), spinner selectors, 15 s timeouts, three scenarios | CRM scope and permissions as reviewable data |
+| `apps/discovery/src/configs.ts`, `cli/discover.ts` | `--config demo|crm` | The CLI was hard-wired to the demo |
+| `apps/discovery/src/cli/crm-login.ts` | Opens a visible browser; you log in (MFA ok); session saved to `.auth/crm.json` (mode 600, git-ignored) | No password ever passes through our code or chat |
+| `apps/discovery/src/pipeline.ts` | Loads the saved session; stops with an instruction if CRM redirects to login; closes popup tabs | Fail fast and clearly on an expired session |
+| `browser.ts` `settle()` | Also waits for configured spinners to disappear (max 15 s) | The CRM UI keeps long-polling connections open, so "network idle" alone is unreliable |
+| `shared/model.ts`, `observe.ts` | New actions `choose` (custom combobox → option) and `lookup` (type → pick suggestion) | The CRM UI's Stage and Account fields are not native `<select>`s |
+| `values.ts` | `{{run}}` and `{{date:+N}}` placeholders; date format read from the app's locale setting, else M/d/yyyy | Unique record names per run; dates typed in the user's locale |
 | `state.ts` | Pages on another origin keep the origin in their template | The login page `/` must not merge with an app page `/` |
 | `observe.ts` probes | Automatic probes never follow links to other origins | Keeps the crawler inside the org |
-| `dom-engine/traverse.ts`, `accessible-name.ts` | Duck-typed shadow-root check; ID lookup fallback | LWC "synthetic shadow" objects may fail `instanceof ShadowRoot` |
-| `fixtures/demo-crm` | Added a custom combobox ("Lead source") and a lookup ("Campaign") | The new actions are covered by the e2e test before touching Salesforce |
+| `dom-engine/traverse.ts`, `accessible-name.ts` | Duck-typed shadow-root check; ID lookup fallback | web components "synthetic shadow" objects may fail `instanceof ShadowRoot` |
+| `fixtures/demo-crm` | Added a custom combobox ("Lead source") and a lookup ("Campaign") | The new actions are covered by the e2e test before touching CRM |
 
 **Alternatives considered:**
-- *Salesforce CLI `sf org login web` + frontdoor URL:* clean, but the CLI is not installed here. It would be easy to add later.
+- *The vendor's CLI login + frontdoor URL:* clean, but the CLI is not installed here. It would be easy to add later.
 - *Username/password in env vars:* rejected. MFA breaks it, and secrets end up in shell history.
 - *OAuth connected app:* right for a product, but too much setup for a dev test.
 
 **Environment:** the Developer Edition org is treated as `sandbox`, per the POC decision "explore only in sandbox". Approved scenarios may create records. Destructive actions never run. There is no reset, so created records are printed for manual cleanup. Deleting them through Delete buttons was not approved.
 
-**Verified without a session (2026-10-27):** a missing session file and an empty session both stop with the correct message. The empty session was confirmed against the real org, which redirected to `my.salesforce.com`. Unit tests: 49 passed. e2e: 6 passed, including the new choose/lookup steps.
+**Verified without a session (2026-10-27):** a missing session file and an empty session both stop with the correct message. The empty session was confirmed against the real org, which redirected to `crm.example.com`. Unit tests: 49 passed. e2e: 6 passed, including the new choose/lookup steps.
 
-**Not yet verified (needs your login):** everything inside Lightning. The likely friction points:
-- Lightning labels may be computed differently by our simplified accessible-name logic.
+**Not yet verified (needs your login):** everything inside the CRM UI. The likely friction points:
+- The CRM UI labels may be computed differently by our simplified accessible-name logic.
 - Record types may add a selection step.
 - The sample account "Edge Communications" may not exist in your org.
 - The "Complete this field" text may differ.
@@ -151,31 +151,31 @@ The run reports each of these as a failed expectation rather than hiding it.
 
 ---
 
-## 2026-10-27 — First real Salesforce run: three failures and their fixes
+## 2026-10-27 — First real CRM run: three failures and their fixes
 
-The first `pnpm discover:sf` run against the Developer Edition org found problems the demo app could not.
+The first `pnpm discover:crm` run against the Developer Edition org found problems the demo app could not.
 
-1. **"Disallowed method getElementById on ShadowRoot".** LWC synthetic shadow throws on this standard API. Because it was called inside the scan, one throw aborted the whole frame, and the Account and Opportunity list pages showed 0 elements.
+1. **"Disallowed method getElementById on ShadowRoot".** web components synthetic shadow throws on this standard API. Because it was called inside the scan, one throw aborted the whole frame, and the Account and Opportunity list pages showed 0 elements.
    *Fix:* `byId()` tries `getElementById`, then falls back to an `[id="…"]` query. Each element is also analysed inside its own try/catch, so a hostile element is skipped and counted in the scan notes instead of killing the scan.
    *Lesson:* never assume standard DOM APIs behave inside framework-managed trees.
 2. **"Invalid URL" crash in safe probes.** `javascript:void(0)` links were sanitized to `nullvoid(0)`, and parsing that threw.
    *Fix:* non-http(s) links are sanitized to just their scheme (`javascript:`). Origin checks use a non-throwing parser.
 3. **Crawl scope.** The navigation bar led the crawler into Chatter, Reports, Dashboards and Users, which used up the page budget.
-   *Fix:* a new `allowUrlPatterns` config, which for Salesforce allows Home plus Account, Contact, Opportunity and Lead pages only. "Budget reached" is logged once per template.
+   *Fix:* a new `allowUrlPatterns` config, which for the CRM test org allows Home plus Account, Contact, Opportunity and Lead pages only. "Budget reached" is logged once per template.
 
 **Resilience change:** the pipeline phases (discover, probes, scenarios) and every probe and scenario are isolated with try/catch. A crash is logged and the run continues to story generation with the evidence collected so far. Before this, one exception discarded 15 minutes of discovery.
 
 **Tests added:** a throwing `getElementById` on a shadow root, a throwing element API, and `javascript:` link sanitizing. Unit: 52 passed. e2e: 6 passed.
 
-### Follow-up the same day: getting "Create an opportunity" to pass on Salesforce
+### Follow-up the same day: getting "Create an opportunity" to pass on the CRM test org
 
 | Symptom | Root cause (verified with a diagnostic script against the org) | Fix |
 |---|---|---|
-| `lookup "Account Name"` timed out | 1) The sample account "Edge Communications" doesn't exist in this org. 2) Lightning lookups only search on focus plus real keystrokes; `fill()` alone shows no suggestions. | Config uses "Acme Inc" (`SF_TEST_ACCOUNT` overrides it). Lookup = click, clear, `pressSequentially`, then pick. |
+| `lookup "Account Name"` timed out | 1) The sample account "Edge Communications" doesn't exist in this org. 2) the CRM UI lookups only search on focus plus real keystrokes; `fill()` alone shows no suggestions. | Config uses "Acme Inc" (`SF_TEST_ACCOUNT` overrides it). Lookup = click, clear, `pressSequentially`, then pick. |
 | Risk of picking the wrong suggestion | The option 'Search Show more results for "Acme Inc"' also contains the typed text | `pickOption()` prefers exact text, then starts-with, then contains, and never helper rows (Search, Show more, Add New) |
-| Save "failed" although the record was created | Salesforce opens `/lightning/r/{recordId}/view` (short form), not `/lightning/r/Opportunity/{recordId}/view` | New `Expectation.urlTemplateAnyOf` |
+| Save "failed" although the record was created | CRM opens `/app/r/{recordId}/view` (short form), not `/app/r/Opportunity/{recordId}/view` | New `Expectation.urlTemplateAnyOf` |
 | Opportunity name masked as `[phone]` in the toast | The digits-only run tag matched the phone-number mask | Run tag is base36 (letters and digits) |
-| "To Do ListTo Do ListTo Do List" names | Salesforce repeats text for assistive tech, and textContent concatenates it | `collapseRepeats()` in accessible-name |
+| "To Do ListTo Do ListTo Do List" names | CRM repeats text for assistive tech, and textContent concatenates it | `collapseRepeats()` in accessible-name |
 | Many UI buttons refused as "mutating" | Close, Dismiss, Minimize, Refresh, Help… had no safe rule | Exact-name UI_ONLY list → `safe` |
 
 New flag `--scenarios-only` skips crawl and probes, for fast iteration (about 1 minute instead of about 15).
@@ -207,7 +207,7 @@ New flag `--scenarios-only` skips crawl and probes, for fast iteration (about 1 
 **Alternatives considered:** passing selectors to Playwright as `css=` was rejected for the reason above. Tagging the target with a temporary attribute was rejected because it mutates the page and would pollute later attribute-based selectors.
 
 **Verification:** all 8 spec worked examples reproduce exactly. Unit 73/73, e2e 6/6. Demo comparison runs are in `output-compare/` (git-ignored).
-**Blocked:** the Salesforce comparison, because the saved session expired. Commands are in report §5.3.
+**Blocked:** the CRM comparison, because the saved session expired. Commands are in report §5.3.
 
 ---
 
@@ -245,18 +245,18 @@ New flag `--scenarios-only` skips crawl and probes, for fast iteration (about 1 
 
 **Verification:** typecheck clean. Unit 95/95 (guide-core 18, server 4). e2e 9/9, including the real extension in Chromium: ask; guided edit from Settings across 4 pages; guided create from an account page with Account auto-skipped, a shadow-DOM field, and optional steps skipped.
 
-**Not verified yet:** Salesforce guidance (session expired; config, draft catalog and edit scenario are ready), and manual use in your own Chrome/Edge.
+**Not verified yet:** CRM guidance (session expired; config, draft catalog and edit scenario are ready), and manual use in your own Chrome/Edge.
 **Housekeeping:** removed the README-only placeholder folders under `apps/extension/src/` from the original skeleton; the real sources replace them.
 
 ---
 
-## 2026-10-28 — Server status page; account processes (create/edit) for demo and Salesforce
+## 2026-10-28 — Server status page; account processes (create/edit) for demo and CRM
 
 **Issue reported:** "pnpm server shows not found". The server was running, but it only served `/api/*`, so opening http://localhost:4500 in a browser gave a 404. **Fix:** `GET /` now shows a status page: running, AI on/off, which apps and guides are loaded, and a hint when no knowledge pack exists yet.
 
 **Processes in scope (per the product owner):** create account, edit account, create opportunity, edit opportunity.
 - **Demo app:** added "New Account" (`/accounts/new`) and "Edit" (`/accounts/{id}/edit`) with a required-name check. Added scenarios `create-account`, `edit-account`, `save-empty-account` (validation check), and catalog text for both.
-- **Salesforce:** added `create-account` (creates "Adap Test Account …") and `edit-account` (opens that account from Recent, Edit, changes Website, Save), with draft catalog text. Approved by the product owner, including editing test records.
+- **CRM:** added `create-account` (creates "Adap Test Account …") and `edit-account` (opens that account from Recent, Edit, changes Website, Save), with draft catalog text. Approved by the product owner, including editing test records.
 
 **Fix found on the way:** validation tips were only collected from a process's start page. "Create an account" starts on the account list, so its "Account Name is required" tip was lost. Tips now come from every page the process passes through.
 
@@ -264,19 +264,19 @@ New flag `--scenarios-only` skips crawl and probes, for fast iteration (about 1 
 
 **Verification:** unit 100/100 (adds account intent tests, including "create an opportunity for the Acme account" → create-opportunity). e2e 9/9.
 
-### Salesforce runs on 2026-10-28/29: what the org taught us
+### CRM runs on 2026-10-28/29: what the org taught us
 
 | Finding | Fix |
 |---|---|
 | **Create account** and **create opportunity** pass on the real org | — |
 | **Edit** isn't a visible button on record pages in this org: it's inside the action ribbon's **"Show more actions" (▾)** menu | Edit scenarios: click "Show more actions", then menuitem "Edit". Catalog hints explain where ▾ is. Both edits verified end to end (`--only edit-account,edit-opportunity`) |
 | The "Recent" list view was stale and missed a record created moments earlier | Scenario steps whose target is missing reload the page once and retry |
-| Record links in `lightning-datatable` sit deeper than the 4 recorded ancestors, so "pick a record" wasn't detected and the step was tied to one test record | Record-list detection also looks at shadow hosts (`datatable`, `grid`, `list-view`, …) |
-| Tab links point to `/lightning/o/X/home`, which redirects to `/lightning/o/X/list`, so links didn't resolve and Home had almost no routes | Discovery records redirects as page **aliases**; link targets resolve through them |
-| Salesforce's "Complete this field" isn't exposed as an alert, so no validation tip was captured | Tips fall back to the text the validation check verified |
+| Record links in the CRM's data-table web component sit deeper than the 4 recorded ancestors, so "pick a record" wasn't detected and the step was tied to one test record | Record-list detection also looks at shadow hosts (`datatable`, `grid`, `list-view`, …) |
+| Tab links point to `/app/o/X/home`, which redirects to `/app/o/X/list`, so links didn't resolve and Home had almost no routes | Discovery records redirects as page **aliases**; link targets resolve through them |
+| The CRM's "Complete this field" isn't exposed as an alert, so no validation tip was captured | Tips fall back to the text the validation check verified |
 | New flag `--only id,id` | Retry specific scenarios without creating new test records |
 
-**Not yet re-verified on Salesforce:** the last three fixes (aliases, datatable record picks, tip fallback). The session expired before the confirming run (Salesforce sessions last about 2 h). The current Salesforce knowledge pack predates these fixes.
+**Not yet re-verified on the CRM test org:** the last three fixes (aliases, datatable record picks, tip fallback). The session expired before the confirming run (CRM sessions last about 2 h). The current CRM knowledge pack predates these fixes.
 
 **Test infrastructure:** e2e hook timeouts raised to 15 min. On 2026-10-29 the machine's load average was 48 (Docker Desktop VM at ~120 % CPU), and a demo discovery that normally takes ~1 min took several minutes. That made the suites time out without any code regression.
 
@@ -295,13 +295,13 @@ The production-readiness requirements (Modules 1–6) were mapped against the co
 - Element location is embedded in the content script.
 - There's no versioning and no server-side execution state.
 - AI isn't behind a provider port.
-- Autocomplete in the user's browser hits trusted-input limits on Salesforce lookups (decision D1).
+- Autocomplete in the user's browser hits trusted-input limits on the CRM test org lookups (decision D1).
 
 ---
 
 ## 2026-11-02 — M3 decisions; database (D2), tenant auth (D4), AI provider port (D3)
 
-**Decisions:** see [PLAN-M3.md §8](PLAN-M3.md). The test target changes to a customer sandbox (its specifics are tenant data, kept outside the repository). Salesforce stays as a regression target without API access (D6).
+**Decisions:** see [PLAN-M3.md §8](PLAN-M3.md). The test target changes to a customer sandbox (its specifics are tenant data, kept outside the repository). CRM stays as a regression target without API access (D6).
 
 **What was built:**
 | Part | Files | Notes |
@@ -669,7 +669,7 @@ Verified headless (test-only switch `ADAP_LOGIN_HEADLESS=1`): after Enter, the t
 
 | Problem | Cause | Fix |
 |---|---|---|
-| Pop-up menu items (Add Purchase Receipt, New Payment, the dashboard New menu) still not clicked: "not found" or a 30 s timeout | PrimeNG pop-up menus get generated ids (`pn_id_42_1`) that differ each time the menu opens, and close on any scroll, which Playwright's click does | Menu items, options: clicked inside the page by role + exact label when exactly one visible item matches (`CLICK_MENU_ITEM_JS`, a string for the `__name` reason), no scrolling; waits briefly if the menu is still opening. If the menu closed before the item could be clicked, the parent is opened once more |
+| Pop-up menu items (Add Purchase Receipt, New Payment, the dashboard New menu) still not clicked: "not found" or a 30 s timeout | component-library pop-up menus get generated ids (`pn_id_42_1`) that differ each time the menu opens, and close on any scroll, which Playwright's click does | Menu items, options: clicked inside the page by role + exact label when exactly one visible item matches (`CLICK_MENU_ITEM_JS`, a string for the `__name` reason), no scrolling; waits briefly if the menu is still opening. If the menu closed before the item could be clicked, the parent is opened once more |
 | Lists where a row click opened nothing (Opportunities, Work Tickets, Payments, Receipts …) | Only the first text cell was clicked; these grids open a record from one specific cell | Up to 4 spots in the first row, best first: a real link, text with a pointer cursor (not a checkbox / button / menu), then text cells in column order; stops at the first that navigates. Email and phone links are never clicked |
 | Resume didn't retry those lists | A list counted as done once a row click ran, even if it opened nothing | Done only when a record page was opened |
 | Coverage counted "Create Metric" as creating an opportunity | Any visible "Create …" counted | List customizations (metric, list, filter, view, column, report) are excluded |
@@ -1139,10 +1139,10 @@ Knowledge v15 (42 pages, no `/error`). Typecheck clean; unit 213/213 (+1 test fo
   - The balloon frames the list, outlines the option with a thin border (`.mark`, no fill, so the text stays readable) and puts the card beside the list. An option further down a scrolling list is scrolled into the list's view ("nearest", no page jump).
 - The page dim is removed from all balloons (the `.ring.dim` style and the `dim` state are gone).
 - App-specific code found by a scan of the extension, dom-engine, guide-core, shared and server, and where each item went:
-  - **Library popup classes:** 22 component-library popup panel classes in `overlay.ts` (PrimeNG, Material, SLDS, MUI, select2, Ant…). Code now finds popups by ARIA role and `[popover]:popover-open`; the app's own panels come from a new `UiProfile.popupSelectors`, stored with the app's config in the database. The server adds it to the pack when serving (`DbKnowledgeSource`, like approved stories); `/api/content` sends `ui.popupSelectors` to the extension, and `startDocGuides` calls `setPopupSelectors`. Invalid selectors are dropped.
+  - **Library popup classes:** 22 component-library popup panel classes in `overlay.ts` (several widely used libraries). Code now finds popups by ARIA role and `[popover]:popover-open`; the app's own panels come from a new `UiProfile.popupSelectors`, stored with the app's config in the database. The server adds it to the pack when serving (`DbKnowledgeSource`, like approved stories); `/api/content` sends `ui.popupSelectors` to the extension, and `startDocGuides` calls `setPopupSelectors`. Invalid selectors are dropped.
   - **Business synonyms:** the field matcher had built-in pairs (deal/opportunity, vendor/supplier, po/purchase order). They are now the app's glossary aliases. Generic language pairs (phone/telephone, qty/quantity…) stay. The server also merges glossary terms added to the config since the pack was built, so they work without rebuilding the pack.
   - **AI prompt:** the field-finding prompt's examples used the customer app's terms ("purchase receipt", "PR"); they are now neutral ("notes in order", "SO").
-- The customer sandbox's config, changed through `pnpm db app-config set` (the git-ignored mirror file is in sync): its 7 PrimeNG panel selectors in `ui.popupSelectors`, and a Vendor glossary entry with the supplier aliases. Only `ui` and `content` changed.
+- The customer sandbox's config, changed through `pnpm db app-config set` (the git-ignored mirror file is in sync): its 7 component-library panel selectors in `ui.popupSelectors`, and a Vendor glossary entry with the supplier aliases. Only `ui` and `content` changed.
 - The guard test `no-app-specifics` now also denies those library classes and business synonym pairs in tool code.
 
 **Verification:**

@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { closePopups, holds, openPopups } from "../src/popups.js";
 
 const add = (html: string) => { const d = document.createElement("div"); d.innerHTML = html; document.body.append(d.firstElementChild!); };
-const run = (opts: Partial<Parameters<typeof closePopups>[0]> = {}) => closePopups({ keep: () => false, unsaved: () => false, settleMs: 5, ...opts });
+// jsdom has no layout: by default the target is hidden and every window hides it (the geometry has its own e2e).
+const run = (opts: Partial<Parameters<typeof closePopups>[0]> = {}) =>
+  closePopups({ keep: () => false, unsaved: () => false, targetHidden: () => true, hidesTarget: () => true, settleMs: 5, ...opts });
 
 beforeEach(() => { document.body.innerHTML = ""; });
 
@@ -137,5 +139,46 @@ describe("web components and frames", () => {
     expect(escaped).toBe(false);
     expect(r.left).toBeGreaterThanOrEqual(1);
     expect(document.querySelector("#f")).not.toBeNull();
+  });
+});
+
+describe("only windows that hide the target", () => {
+  it("target visible: nothing is closed", async () => {
+    add(`<div role="dialog" id="help"><button aria-label="Close">x</button></div>`);
+    let clicked = false;
+    document.querySelector("#help button")!.addEventListener("click", () => { clicked = true; });
+    expect(await run({ targetHidden: () => false })).toMatchObject({ closed: 0, left: 0 });
+    expect(clicked).toBe(false);
+  });
+  it("a panel beside the target stays; the window over it is closed", async () => {
+    add(`<div role="dialog" id="help"><button aria-label="Close">x</button></div>`);
+    add(`<div role="dialog" id="over"><button aria-label="Close">x</button></div>`);
+    for (const id of ["help", "over"]) document.querySelector(`#${id} button`)!.addEventListener("click", () => document.querySelector(`#${id}`)?.remove());
+    let hidden = true;
+    const r = await run({ targetHidden: () => hidden && !!document.querySelector("#over"), hidesTarget: (w) => w.id === "over" });
+    hidden = false;
+    expect(r.closed).toBe(1);
+    expect(document.querySelector("#help")).not.toBeNull();
+    expect(document.querySelector("#over")).toBeNull();
+  });
+  it("stops as soon as the target can be seen", async () => {
+    add(`<div role="dialog" id="a"><button aria-label="Close">x</button></div>`);
+    add(`<div role="dialog" id="b"><button aria-label="Close">x</button></div>`);
+    for (const id of ["a", "b"]) document.querySelector(`#${id} button`)!.addEventListener("click", () => document.querySelector(`#${id}`)?.remove());
+    const r = await run({ targetHidden: () => !!document.querySelector("#b") });
+    expect(r.closed).toBe(1);
+    expect(document.querySelector("#a")).not.toBeNull();
+  });
+});
+
+describe("a window that stops hiding the target", () => {
+  it("after an earlier close uncovers the target, it isn't closed or counted", async () => {
+    add(`<div role="dialog" id="behind"><button aria-label="Close">x</button></div>`);
+    add(`<div role="dialog" id="front"><button aria-label="Close">x</button></div>`);
+    for (const id of ["behind", "front"]) document.querySelector(`#${id} button`)!.addEventListener("click", () => document.querySelector(`#${id}`)?.remove());
+    const frontOpen = () => !!document.querySelector("#front");
+    const r = await run({ targetHidden: () => true, hidesTarget: (w) => w.id === "front" || (w.id === "behind" && frontOpen()) });
+    expect(r).toMatchObject({ closed: 1, left: 0 });
+    expect(document.querySelector("#behind")).not.toBeNull();
   });
 });

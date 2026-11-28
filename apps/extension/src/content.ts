@@ -11,7 +11,7 @@ import { Balloon } from "./overlay.js";
 import { relabelInstruction } from "./relabel.js";
 import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
 import { hasUnsavedIn, startPageState, unsavedFields } from "./page-state.js";
-import { closePopups, holds } from "./popups.js";
+import { closePopups, holds, targetCover } from "./popups.js";
 
 let balloon: Balloon | null = null;
 let cleanup: (() => void) | null = null;
@@ -217,7 +217,12 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
       // The app's own popup panels (component-library overlays without ARIA roles), from its profile.
       const content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as { ui?: { popupSelectors?: string[] } } | null;
       const target = msg.step && msg.step.kind !== "goto" ? (msg.step.kind === "choose-record" ? findRecordList(msg.step) : findElement(msg.step)) : null;
-      return closePopups({ keep: (win) => !!target && holds(win, target), unsaved: hasUnsavedIn, extra: content?.ui?.popupSelectors ?? [] });
+      // No target found on this page: nothing is known to hide it, so nothing is closed.
+      const cover = target ? targetCover(target, content?.ui?.popupSelectors ?? []) : null;
+      return closePopups({
+        keep: (win) => !!target && holds(win, target), unsaved: hasUnsavedIn, extra: content?.ui?.popupSelectors ?? [],
+        targetHidden: () => !!cover?.hidden(), hidesTarget: (win) => !!cover?.hides(win),
+      });
     })().then(sendResponse, () => sendResponse(null));
     return true; // answered asynchronously
   }
