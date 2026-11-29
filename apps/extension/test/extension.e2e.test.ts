@@ -31,6 +31,16 @@ const CONTACT_STORY = {
       { id: "5", say: "Check the details, then press Done.", action: "read" },
     ],
     outcome: "The contact appears in the list.", frequency: "repeatable", confidence: "high",
+  }, {
+    // A one-word window name ("Contact"): the open "New Contact" window only loosely matches it, so the guide asks.
+    id: "email-address-story", title: "Note an email address", summary: "Keep an email address on file.", description: "From the Contacts page.",
+    aliases: [], verbs: ["note"], startPage: "/contacts",
+    steps: [
+      { id: "1", say: "Click **New Contact** above the list.", action: "click", target: { label: "New Contact", role: "button", area: "Contacts" } },
+      { id: "2", say: "Enter the **Email**.", action: "fill", target: { label: "Email", role: "textbox", area: "Contact" } },
+      { id: "3", say: "Check it, then press Done.", action: "read" },
+    ],
+    outcome: "Saved.", frequency: "repeatable", confidence: "medium",
   }],
 };
 
@@ -431,6 +441,37 @@ describe("stories: guidance from on-screen words when no selector exists", () =>
     await expectBalloon(page, "Check the details");
     await page.locator('[id="adap-guide-root"] button[data-act="done"]').click();
     await expect.poll(async () => (await session(tabId))?.status, { timeout: 15_000 }).toBe("complete");
+    await page.close();
+  });
+
+  it("partway through on the same page: the form is open and a field filled, so the guide starts at the next field", async () => {
+    const { page, tabId } = await openTab("/contacts");
+    await page.getByRole("button", { name: "New Contact" }).click();
+    await page.getByLabel("First Name").fill("Dana");
+    await start(tabId, "add-contact-story");
+
+    // Not "Click New Contact" (the form is open), not "First Name" (filled): Last Name.
+    await expectBalloon(page, "Enter the Last Name");
+    await expect.poll(() => anchored(page)).toBe("true");
+    expect(await page.locator("#contact-dialog").isVisible()).toBe(true); // the form the user is in stays open
+    expect(await page.getByLabel("First Name").inputValue()).toBe("Dana");
+    // The opener counts as done, so a re-plan doesn't send the user back to it.
+    expect((await session(tabId))?.completed).toContain("add-contact-story-1");
+    await page.close();
+  });
+
+  it("an open window whose name only loosely matches: a balloon asks where to start, and the pick is where it starts", async () => {
+    const { page, tabId } = await openTab("/contacts");
+    await page.getByRole("button", { name: "New Contact" }).click();
+    await start(tabId, "email-address-story");
+    const pick = page.locator('[id="adap-guide-root"] button', { hasText: "Continue: Enter the Email" });
+    await expect.poll(() => pick.count(), { timeout: 15_000 }).toBe(1);
+    expect(await page.locator('[id="adap-guide-root"] button', { hasText: "Start from the beginning" }).count()).toBe(1);
+    expect(await page.locator("#contact-dialog").isVisible()).toBe(true); // nothing is closed while asking
+    await pick.click();
+    await expectBalloon(page, "Enter the Email");
+    await expect.poll(() => anchored(page)).toBe("true");
+    expect((await session(tabId))?.completed).toContain("email-address-story-1");
     await page.close();
   });
 });

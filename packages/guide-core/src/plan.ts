@@ -85,18 +85,105 @@ export function planToPage(pack: KnowledgePack, target: string, pageUrl: string 
 }
 
 /** A process step as the extension gets it: every field it needs, in one place for every kind of plan. */
-function processStep(s: KnowledgePack["processes"][number]["steps"][number], pageTemplate: string): WorkflowStep {
+function processStep(s: KnowledgePack["processes"][number]["steps"][number], pageTemplate: string, skipFilled = false): WorkflowStep {
   return {
     id: s.id, kind: s.kind, source: "process", action: s.action, ...(s.element ? { element: s.element } : {}),
     instruction: s.instruction, ...(s.detail ? { detail: s.detail } : {}), pageTemplate,
-    required: s.required, skipIfFilled: s.skipIfFilled, completion: s.completion,
+    required: s.required, skipIfFilled: s.skipIfFilled || skipFilled, completion: s.completion,
     ...(s.recordLinkTemplate ? { recordLinkTemplate: s.recordLinkTemplate } : {}),
     ...(s.target ? { target: s.target } : {}), ...(s.expect ? { expect: s.expect } : {}), ...(s.options ? { options: s.options } : {}),
     ...(s.repeatable ? { repeatable: true } : {}), ...(s.optional ? { optional: true } : {}),
   };
 }
 
-export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: string | undefined, completedStepIds: string[] = []): Workflow {
+/**
+ * What the page shows right now, reported by the extension when a guide starts: titles of the open windows
+ * (dialogs, the app's popup panels) and the process steps whose element is inside an open window or menu.
+ * `startAt`: the step the user picked when asked where to start (see Workflow.resumeChoices).
+ */
+export interface PageUi { windows: string[]; shown: string[]; startAt?: string }
+
+const words = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * Does a step's recorded screen area ("New Task") name an open window? "sure": every word of the area is in the
+ * title ("New Task – Details"), and a one-word area starts the title ("Task details"). "maybe": a one-word area
+ * elsewhere in the title ("Delete task?", "Account Details"): could be another window, so the user is asked.
+ */
+function areaOpen(area: string | undefined, windows: string[]): { how: "sure" | "maybe"; window: string } | null {
+  const a = words(area ?? "");
+  if (!a.length) return null;
+  let maybe: string | null = null;
+  for (const w of windows) {
+    const t = words(w);
+    if (!t.length || !a.every((x) => t.includes(x))) continue;
+    if (a.length > 1 || t[0] === a[0]) return { how: "sure", window: w };
+    maybe ??= w;
+  }
+  return maybe ? { how: "maybe", window: maybe } : null;
+}
+
+type ResumeStep = { id: string; pageTemplate: string; action?: string; instruction?: string; target?: { area?: string } };
+export interface Resume { at: number; choices: { at: number; window: string }[] }
+
+/**
+ * Mid-page resume: the user already opened the form or menu a later step is in, so the steps that open it are
+ * done. Only steps on the page the user is on are passed over (never a step of another page).
+ *   0. The step the user picked when asked (`startAt`).
+ *   1. The first step whose screen area surely names an open window (the form is open: start at its first step).
+ *   2. A loose name match only: start at the beginning, with the first step of each such window as a choice.
+ *   3. Else an open menu: the first step with no window of its own whose element is inside an open window or menu,
+ *      right after the click that opens it (which itself is no longer on screen).
+ * The earliest match is used, so a visible Save never becomes the start. Opener and window sharing a name ("New
+ * Task" in the menu, the "New Task" window): the opener has no area, or one naming its menu, so it doesn't match.
+ */
+export function uiResume(steps: ResumeStep[], cur: string | null, ui: PageUi | undefined): Resume {
+  const none: Resume = { at: 0, choices: [] };
+  if (!ui) return none;
+  let end = 0;
+  while (end < steps.length && (steps[end]!.pageTemplate === "*" || steps[end]!.pageTemplate === cur)) end++;
+  if (ui.startAt) {
+    const k = steps.slice(0, end).findIndex((s) => s.id === ui.startAt);
+    return k >= 0 ? { at: k, choices: [] } : none;
+  }
+  if (!ui.windows.length && !ui.shown.length) return none;
+  const choices: Resume["choices"] = [];
+  for (let k = 0; k < end; k++) {
+    const m = areaOpen(steps[k]!.target?.area, ui.windows);
+    if (m?.how === "sure") return { at: k, choices: [] };
+    if (m && k > 0 && !choices.some((c) => c.window === m.window)) choices.push({ at: k, window: m.window });
+  }
+  if (choices.length) return { at: 0, choices };
+  // An open menu. A step with an area belongs to its window (above): found in another window, it's a look-alike
+  // ("Save" in an unrelated dialog).
+  const shown = new Set(ui.shown);
+  for (let k = 1; k < end; k++) {
+    const s = steps[k]!, before = steps[k - 1]!;
+    if (shown.has(s.id) && !s.target?.area && before.action === "click" && !shown.has(before.id)) return { at: k, choices: [] };
+  }
+  return none;
+}
+const RESUMED = "That's already open, so the guide continues from where you are.";
+/** A process that changes an existing record: its fields are filled already, and changing them is the point. */
+const EDITS = /\b(edit|update|change|modify|rename|correct|adjust|assign|reassign|set|close|mark|move|convert|transfer)\b/i;
+
+/**
+ * After a resume, the user may have filled some of the open form's fields: those fill and choose steps are passed
+ * over when filled (not selects: a default isn't the user's choice; not when the process edits a record). Only the
+ * steps on this page; a fresh start shows every field.
+ */
+function filledSkippable(p: KnowledgePack["processes"][number], steps: ResumeStep[], cur: string | null): Set<string> {
+  if (EDITS.test(`${p.id.replace(/-/g, " ")} ${p.title}`)) return new Set();
+  const out = new Set<string>();
+  for (const s of steps) {
+    if (s.pageTemplate !== "*" && s.pageTemplate !== cur) break;
+    if (s.action === "fill" || s.action === "choose") out.add(s.id);
+  }
+  return out;
+}
+const choicesOf = (r: Resume, steps: ResumeStep[]): Workflow["resumeChoices"] =>
+  r.choices.length ? r.choices.map((c) => ({ stepId: steps[c.at]!.id, instruction: steps[c.at]!.instruction ?? "", window: c.window })) : undefined;
+
+export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: string | undefined, completedStepIds: string[] = [], ui?: PageUi): Workflow {
   const p = pack.processes.find((x) => x.id === processId);
   if (!p) throw new Error(`Unknown process ${processId}`);
   const done = new Set(completedStepIds);
@@ -106,9 +193,14 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
   if (p.startPageTemplate === "*") {
     const here = cur ?? pack.homeTemplate;
     if (!remaining.length) return { processId, title: p.title, fromTemplate: cur, steps: [], complete: true, notes: ["All steps are done."] };
+    const r = cur ? uiResume(remaining, cur, ui) : { at: 0, choices: [] };
+    if (r.at > 0) remaining = remaining.slice(r.at);
+    const skip = r.at > 0 ? filledSkippable(p, remaining, cur) : new Set<string>();
+    const resumeChoices = choicesOf(r, remaining);
     return {
-      processId, title: p.title, fromTemplate: cur, complete: false, notes: cur ? [] : ["Open the list you want to work on first."],
-      steps: remaining.map((s) => processStep(s, s.pageTemplate === "*" ? here : s.pageTemplate)),
+      processId, title: p.title, fromTemplate: cur, complete: false, notes: [...(cur ? [] : ["Open the list you want to work on first."]), ...(r.at > 0 ? [RESUMED] : [])],
+      steps: remaining.map((s) => processStep(s, s.pageTemplate === "*" ? here : s.pageTemplate, skip.has(s.id))),
+      ...(resumeChoices ? { resumeChoices } : {}),
     };
   }
   const notes: string[] = [];
@@ -118,10 +210,15 @@ export function planWorkflow(pack: KnowledgePack, processId: string, pageUrl: st
   // Already on the page of a remaining step: earlier steps are satisfied (e.g. a record is already open).
   const here = cur ? remaining.findIndex((s) => s.pageTemplate === cur) : -1;
   if (here > 0) { remaining = remaining.slice(here); notes.push("You're already partway through, so earlier steps are skipped."); }
+  // On that page, a form or menu of a later step may already be open.
+  const r = here >= 0 ? uiResume(remaining, cur, ui) : { at: 0, choices: [] };
+  if (r.at > 0) { remaining = remaining.slice(r.at); notes.push(RESUMED); }
+  const skip = r.at > 0 ? filledSkippable(p, remaining, cur) : new Set<string>();
+  const resumeChoices = choicesOf(r, remaining);
 
-  const processSteps: WorkflowStep[] = remaining.map((s) => processStep(s, s.pageTemplate));
+  const processSteps: WorkflowStep[] = remaining.map((s) => processStep(s, s.pageTemplate, skip.has(s.id)));
   const target = remaining[0]!.pageTemplate;
-  if (cur === target) return { ...base, steps: processSteps, complete: false, notes };
+  if (cur === target) return { ...base, steps: processSteps, complete: false, notes, ...(resumeChoices ? { resumeChoices } : {}) };
 
   const path = cur ? route(pack, cur, target) : null;
   if (path) return { ...base, steps: [...path.map(navStep), ...processSteps], complete: false, notes };

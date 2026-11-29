@@ -48,6 +48,31 @@ export function openPopups(extra: string[] = []): Element[] {
   return found.filter((el) => !found.some((o) => o !== el && holds(o, el))).reverse();
 }
 
+/** Open menus (an app's dropdown or quick menu): steps inside one show the menu is already open. */
+const MENU = "[role=menu]";
+/** Open windows and menus, for "is this step's element inside something the user opened?". */
+export const openContainers = (extra: string[] = []): Element[] => openPopups([...extra, MENU]);
+
+const textOf = (el: Element | null | undefined) => (el ? ((el as HTMLElement).innerText ?? el.textContent ?? "") : "").replace(/\s+/g, " ").trim();
+/** A window's title, as the user reads it: its accessible name, else its first heading. */
+export function windowTitle(win: Element): string {
+  const ids = (win.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+  const byId = ids.map((id) => textOf(win.ownerDocument.getElementById(id))).filter(Boolean).join(" ");
+  const heading = win.querySelector("h1, h2, h3, h4, [role=heading], .modal-title, .dialog-title");
+  return (win.getAttribute("aria-label")?.trim() || byId || textOf(heading)).slice(0, 120);
+}
+
+const words = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * A step's recorded screen area ("New Task") surely names this window title ("New Task – Details"): every word of
+ * the area is in the title, and a one-word area starts it ("Task details", not "Delete task?"). The same rule as the
+ * planner's "sure" match (guide-core plan.ts, areaOpen).
+ */
+export function areaNames(area: string | undefined, title: string): boolean {
+  const a = words(area ?? ""), t = words(title);
+  return a.length > 0 && t.length > 0 && a.every((x) => t.includes(x)) && (a.length > 1 || t[0] === a[0]);
+}
+
 function closeControl(win: Element): HTMLElement | null {
   const cands: HTMLElement[] = [];
   const roots: (Element | ShadowRoot)[] = [win, ...(win.shadowRoot ? [win.shadowRoot] : [])];

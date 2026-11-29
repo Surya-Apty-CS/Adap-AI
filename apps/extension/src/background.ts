@@ -5,7 +5,7 @@
  */
 import type { Answer, AppContent, Workflow, WorkflowStep } from "@adap/shared";
 import { hashRoute, toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
-import type { FromBackground, GuideSession, ToBackground, ToContent } from "./messages.js";
+import type { FromBackground, GuideSession, PageUi, ToBackground, ToContent } from "./messages.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
@@ -67,28 +67,87 @@ async function show(tabId: number): Promise<void> {
   await toTab(tabId, { type: "guide:show", step, index: s.index, total: s.workflow.steps.length, title: s.title, ...(elsewhere ? { elsewhere } : {}) });
 }
 
+/** The process steps on the page the plan starts from (or on any page). */
+const onPage = (wf: Workflow) => (st: WorkflowStep) => st.source === "process" && (st.pageTemplate === "*" || st.pageTemplate === wf.fromTemplate);
+/** Process steps of `full` that `resumed` starts after: done (a re-plan doesn't bring them back). */
+const passedOver = (full: Workflow, resumed: Workflow) => {
+  const kept = new Set(resumed.steps.map((x) => x.id));
+  return full.steps.filter((x) => x.source === "process" && !kept.has(x.id)).map((x) => x.id);
+};
+const finalStepOf = (wf: Workflow): Pick<GuideSession, "finalStep"> => {
+  const last = wf.steps.filter((x) => x.source === "process").at(-1);
+  return last ? { finalStep: { id: last.id, pageTemplate: last.pageTemplate, ...(last.completion.urlTemplate ? { urlTemplate: last.completion.urlTemplate } : {}) } } : {};
+};
+
 async function start(tabId: number, processId: string, showLabel?: string): Promise<GuideSession> {
   const tab = await chrome.tabs.get(tabId);
-  const workflow = await api<Workflow>("/api/plan", { processId, pageUrl: tab.url, completedStepIds: [] });
-  const process = workflow.steps.filter((x) => x.source === "process");
-  const last = process.at(-1);
+  let workflow = await api<Workflow>("/api/plan", { processId, pageUrl: tab.url, completedStepIds: [] });
+  // The user may be partway through on this page (the form or menu is open, fields filled in): ask the page
+  // what it shows and let the planner start there. The planner decides, so the panel and the balloons agree.
+  const here = workflow.fromTemplate && workflow.steps[0] && onPage(workflow)(workflow.steps[0]) ? workflow.steps.filter(onPage(workflow)) : [];
+  let passed: string[] = [];
+  let choosing: PageUi | undefined;
+  let choices: Workflow["resumeChoices"];
+  if (here.length > 1) {
+    const ui = await toFrame<PageUi | null>(tabId, { type: "page:ui-state", steps: here }, 0);
+    if (ui && (ui.windows.length || ui.shown.length)) {
+      const resumed = await api<Workflow>("/api/plan", { processId, pageUrl: tab.url, completedStepIds: [], appId: workflow.appId, ui }).catch(() => null);
+      if (resumed?.resumeChoices?.length) { choosing = ui; choices = resumed.resumeChoices; }
+      else if (resumed && resumed.steps.length < workflow.steps.length) { passed = passedOver(workflow, resumed); workflow = resumed; }
+    }
+  }
   const s: GuideSession = {
-    tabId, processId, title: workflow.title, workflow, index: 0, completed: [], status: "running", ...(showLabel ? { showLabel } : {}),
-    lastTemplate: templateOfUrl(tab.url),
-    ...(last ? { finalStep: { id: last.id, pageTemplate: last.pageTemplate, ...(last.completion.urlTemplate ? { urlTemplate: last.completion.urlTemplate } : {}) } } : {}),
+    // Steps passed over because what they open is already open count as done: a re-plan doesn't bring them back.
+    tabId, processId, title: workflow.title, workflow, index: 0, completed: passed, status: "running", ...(showLabel ? { showLabel } : {}),
+    lastTemplate: templateOfUrl(tab.url), ...finalStepOf(workflow),
   };
+  if (choosing && choices) {
+    // An open window may be where the user is, but its name matches loosely: ask on the page, start once they pick.
+    s.choosing = choosing;
+    s.message = "Choose where to start in the balloon on the page.";
+    await saveSession(s);
+    await toTab(tabId, { type: "guide:choose-start", title: workflow.title, choices });
+    return s;
+  }
   await saveSession(s);
-  // A modal or pop-up left open would cover the balloon: close it first (not one the first step is in, nor one
+  await begin(tabId, s);
+  return s;
+}
+
+/** The user picked where to start (a step in an open window, or the beginning). */
+async function startAt(tabId: number, stepId: string | null): Promise<void> {
+  const s = await getSession(tabId);
+  if (!s?.choosing || s.status !== "running") return;
+  if (stepId) {
+    const tab = await chrome.tabs.get(tabId);
+    const resumed = await api<Workflow>("/api/plan", { processId: s.processId, pageUrl: tab.url, completedStepIds: [], appId: s.workflow.appId, ui: { ...s.choosing, startAt: stepId } }).catch(() => null);
+    if (resumed && resumed.steps.length < s.workflow.steps.length) {
+      s.completed = passedOver(s.workflow, resumed);
+      s.workflow = resumed;
+      s.index = 0;
+      Object.assign(s, finalStepOf(resumed));
+    }
+  }
+  delete s.choosing;
+  delete s.message;
+  await saveSession(s);
+  await begin(tabId, s);
+}
+
+/** Close what hides the first step (keeping the user's form), then show it. */
+async function begin(tabId: number, s: GuideSession): Promise<void> {
+  const workflow = s.workflow;
+  // A modal or pop-up left open would cover the balloon: close it first (not one the guide's steps are in, nor one
   // with unsaved input). The content script answers once it's done.
-  const cleared = await toFrame<{ keptUnsaved?: number; left?: number } | null>(tabId, { type: "page:clear-popups", ...(workflow.steps[0] ? { step: workflow.steps[0] } : {}) }, 0);
+  const cleared = await toFrame<{ keptUnsaved?: number; left?: number } | null>(tabId, { type: "page:clear-popups", ...(workflow.steps[0] ? { step: workflow.steps[0] } : {}), steps: workflow.steps.filter(onPage(workflow)) }, 0);
   if (cleared?.keptUnsaved) { s.message = "A window with unsaved changes is open. Save or close it, then continue with the guide."; await saveSession(s); }
   await show(tabId);
-  return s;
 }
 
 async function replan(tabId: number): Promise<void> {
   const s = await getSession(tabId);
   if (!s || s.status !== "running") return;
+  delete s.choosing; // the user moved on without picking where to start: the plan from here decides
   const tab = await chrome.tabs.get(tabId);
   const now = templateOfUrl(tab.url);
   // The final step navigates (e.g. Save → record page): landing there from the step's page means done.
@@ -326,6 +385,9 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
           if (step?.kind === "goto" && step.url) await chrome.tabs.update(msg.tabId, { url: step.url });
           return sendResponse({ ok: true });
         }
+        case "guide:start-at":
+          if (tabId) await startAt(tabId, msg.stepId);
+          return sendResponse({ ok: true });
         case "guide:skip":
         case "guide:step-done":
           if (tabId) await stepDone(tabId, msg.stepId);

@@ -320,6 +320,11 @@ export const Workflow = z.object({
   steps: z.array(WorkflowStep),
   complete: z.boolean(),
   notes: z.array(z.string()),
+  /**
+   * The page shows an open window that may be where the user is in this process, but the match is loose (a one-word
+   * window name): ask where to start. Each choice is a step to start at; the plan itself starts at the beginning.
+   */
+  resumeChoices: z.array(z.object({ stepId: z.string(), instruction: z.string(), window: z.string() })).optional(),
 });
 export type Workflow = z.infer<typeof Workflow>;
 

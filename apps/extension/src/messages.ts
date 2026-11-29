@@ -10,6 +10,8 @@ export type ToBackground =
   | { type: "guide:state"; tabId: number }
   | { type: "guide:goto"; tabId: number }
   | { type: "guide:skip"; tabId?: number; stepId: string }
+  /** From the "where do you want to start?" balloon: the step picked, or null for the beginning. */
+  | { type: "guide:start-at"; stepId: string | null }
   | { type: "guide:replan"; tabId: number }
   // from content scripts (tab comes from sender)
   | { type: "guide:step-done"; stepId: string; how: string }
@@ -28,6 +30,9 @@ export type ToBackground =
   /** From the "unsaved changes" balloon: the user chose to leave; repeat the navigation without asking again. */
   | { type: "nav:confirmed"; request: Extract<ToBackground, { type: "nav:go" | "nav:record" }> };
 
+/** What the page shows when a guide starts (see page:ui-state). */
+export interface PageUi { windows: string[]; shown: string[] }
+
 export type ToContent =
   /** Look for a record by name/number on this list page (scan, then the list's search box) and open it. */
   | { type: "docs:find-record"; name: string; object: string; label: string }
@@ -38,8 +43,15 @@ export type ToContent =
   /** elsewhere: the step belongs to another page than the one open (don't point at a look-alike here). */
   | { type: "guide:show"; step: WorkflowStep; index: number; total: number; title: string; elsewhere?: boolean }
   | { type: "guide:hide" }
-  /** Before a guide starts: close open modals/pop-ups that would hide it, except one holding `step`. Answers ClearResult. */
-  | { type: "page:clear-popups"; step?: WorkflowStep }
+  /**
+   * Before a guide starts: close open modals/pop-ups that would hide `step` (the first), except any window holding
+   * one of `steps` (the guide's steps on this page: a form the user is filling in stays). Answers ClearResult.
+   */
+  | { type: "page:clear-popups"; step?: WorkflowStep; steps?: WorkflowStep[] }
+  /** What the page shows: open window titles and which of `steps` are inside an open window or menu. Answers PageUi. */
+  | { type: "page:ui-state"; steps: WorkflowStep[] }
+  /** Ask the user where to start: each choice is a step in an open window that may be theirs. Answers guide:start-at. */
+  | { type: "guide:choose-start"; title: string; choices: NonNullable<Workflow["resumeChoices"]> }
   | { type: "docs:show"; anchorLabel: string }
   | { type: "docs:tip"; tipId: string }
   /** Highlight a field (or show a note when it isn't on this page) with a "where you are" balloon. */
@@ -70,6 +82,8 @@ export interface GuideSession {
   finalStep?: { id: string; pageTemplate: string; urlTemplate?: string };
   /** "Take me there": highlight this field when the destination page is reached. */
   showLabel?: string;
+  /** Waiting for the user to pick where to start (an open window may be theirs): what the page showed. */
+  choosing?: PageUi;
 }
 
 export type FromBackground = { type: "guide:update"; session: GuideSession | null; tabId: number };

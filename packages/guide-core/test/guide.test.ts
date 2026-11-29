@@ -280,3 +280,99 @@ describe("a story replaces the guide discovery made for the same task", () => {
     expect(ids).toContain("create-account");
   });
 });
+
+describe("starting partway through on the same page (what the page shows)", () => {
+  const set = StorySet.parse({ appId: pack.appId, processes: [
+    { id: "quick-task", title: "Create a task", summary: "", description: "", startPage: "*",
+      steps: [
+        { id: "1", say: "Click the **+** in the sidebar.", action: "click", target: { label: "+", role: "button", area: "sidebar" } },
+        { id: "2", say: "Choose **New Task**.", action: "click", target: { label: "New Task", role: "menuitem" } },
+        { id: "3", say: "Enter a **Subject**.", action: "fill", target: { label: "Subject", area: "New Task" } },
+        { id: "4", say: "Set the **Due Date**.", action: "fill", target: { label: "Due Date", area: "New Task" } },
+        { id: "5", say: "Click **Save**.", action: "click", target: { label: "Save", role: "button", area: "New Task" } },
+      ], outcome: "", confidence: "medium" },
+    { id: "new-contact-form", title: "Fill in a new contact", summary: "", description: "", startPage: "/contacts",
+      steps: [
+        { id: "1", say: "Click **New Contact**.", action: "click", target: { label: "New Contact", role: "button" } },
+        { id: "2", say: "Enter the **Name**.", action: "fill", target: { label: "Name", area: "New Contact" } },
+        { id: "3", say: "Click **Save**.", action: "click", target: { label: "Save", area: "New Contact" } },
+        { id: "4", say: "Open the account.", action: "click", page: "/accounts", target: { label: "Accounts" } },
+      ], outcome: "", confidence: "medium" },
+  ] });
+  const p = applyStories(pack, set);
+  const ids = (wf: { steps: { id: string }[] }) => wf.steps.map((s) => s.id.replace(/^.*-(\d)$/, "$1"));
+  it("the form's window is open: start at its first step, not at the + button", () => {
+    const wf = planWorkflow(p, "quick-task", at("/accounts"), [], { windows: ["New Task"], shown: [] });
+    expect(ids(wf)).toEqual(["3", "4", "5"]);
+    expect(wf.notes.join(" ")).toMatch(/already open/);
+  });
+  it("window titles are matched by the area's words, ignoring case and extras", () =>
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: ["new task – details"], shown: [] }))).toEqual(["3", "4", "5"]));
+  it("a menu is open: start at the step whose element is in it", () =>
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: [], shown: ["quick-task-2"] }))).toEqual(["2", "3", "4", "5"]));
+  it("a step of the form found in an unrelated window (its Save) is a look-alike: from the start", () => {
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: ["Edit Profile"], shown: ["quick-task-5"] }))).toEqual(["1", "2", "3", "4", "5"]);
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: [], shown: ["quick-task-5", "quick-task-3"] }))).toEqual(["1", "2", "3", "4", "5"]);
+  });
+  it("a menu step counts only right after the click that opens it, with that opener no longer on screen", () => {
+    const menu = applyStories(pack, StorySet.parse({ appId: pack.appId, processes: [{ id: "menu-thing", title: "Menu thing", summary: "", description: "", startPage: "*",
+      steps: [
+        { id: "1", say: "Enter a **Note**.", action: "fill", target: { label: "Note" } },
+        { id: "2", say: "Choose **Print**.", action: "click", target: { label: "Print" } },
+        { id: "3", say: "Click **More**.", action: "click", target: { label: "More" } },
+        { id: "4", say: "Choose **Export**.", action: "click", target: { label: "Export" } },
+      ], outcome: "", confidence: "medium" }] }));
+    expect(ids(planWorkflow(menu, "menu-thing", at("/accounts"), [], { windows: [], shown: ["menu-thing-2"] }))).toEqual(["1", "2", "3", "4"]); // after a fill
+    expect(ids(planWorkflow(menu, "menu-thing", at("/accounts"), [], { windows: [], shown: ["menu-thing-3", "menu-thing-4"] }))).toEqual(["3", "4"]); // the opener is itself in an open menu
+    expect(ids(planWorkflow(menu, "menu-thing", at("/accounts"), [], { windows: [], shown: ["menu-thing-4"] }))).toEqual(["4"]);
+  });
+  it("a re-plan with the passed steps done doesn't resume past what is left", () =>
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), ["quick-task-1", "quick-task-2"], { windows: ["New Task"], shown: [] }))).toEqual(["3", "4", "5"]));
+  it("an unrelated window, or nothing open: from the start", () => {
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: ["Help"], shown: [] }))).toEqual(["1", "2", "3", "4", "5"]);
+    expect(ids(planWorkflow(p, "quick-task", at("/accounts"), [], undefined))).toEqual(["1", "2", "3", "4", "5"]);
+  });
+  it("a page process resumes inside the open window on its page", () =>
+    expect(ids(planWorkflow(p, "new-contact-form", at("/contacts"), [], { windows: ["New Contact"], shown: [] }))).toEqual(["2", "3", "4"]));
+  it("never passes over a step of another page, nor resumes when the user isn't on the process's page", () => {
+    // On another page, the route comes first; the open window there means nothing for this process.
+    const wf = planWorkflow(p, "new-contact-form", at("/settings"), [], { windows: ["New Contact"], shown: ["new-contact-form-4"] });
+    expect(wf.steps.filter((s) => s.source === "process").map((s) => s.id.replace(/^.*-(\d)$/, "$1"))).toEqual(["1", "2", "3", "4"]);
+  });
+  it("after a resume, filled fields of the open form are passed over; not selects, not on a fresh start, not in edits", () => {
+    const skips = (wf: { steps: { skipIfFilled: boolean }[] }) => wf.steps.map((s) => s.skipIfFilled);
+    expect(skips(planWorkflow(p, "quick-task", at("/accounts"), [], { windows: ["New Task"], shown: [] }))).toEqual([true, true, false]);
+    expect(skips(planWorkflow(p, "quick-task", at("/accounts")))).toEqual([false, false, false, false, false]);
+    const edit = applyStories(pack, StorySet.parse({ appId: pack.appId, processes: [{ id: "edit-thing", title: "Edit a thing", summary: "", description: "", startPage: "*",
+      steps: [
+        { id: "1", say: "Click **Edit**.", action: "click", target: { label: "Edit" } },
+        { id: "2", say: "Change the **Name**.", action: "fill", target: { label: "Name", area: "Edit Thing" } },
+        { id: "3", say: "Pick a **Type**.", action: "select", target: { label: "Type", area: "Edit Thing" } },
+      ], outcome: "", confidence: "medium" }] }));
+    expect(skips(planWorkflow(edit, "edit-thing", at("/accounts"), [], { windows: ["Edit Thing"], shown: [] }))).toEqual([false, false]);
+  });
+  describe("a loose window name: ask where to start", () => {
+    const loose = applyStories(pack, StorySet.parse({ appId: pack.appId, processes: [{ id: "log-note", title: "Log a note", summary: "", description: "", startPage: "*",
+      steps: [
+        { id: "1", say: "Click **Add note**.", action: "click", target: { label: "Add note" } },
+        { id: "2", say: "Enter the **Note**.", action: "fill", target: { label: "Note", area: "Note" } },
+        { id: "3", say: "Click **Save**.", action: "click", target: { label: "Save", area: "Note" } },
+      ], outcome: "", confidence: "medium" }] }));
+    it("a one-word name at the start of the title is sure: resumes", () =>
+      expect(ids(planWorkflow(loose, "log-note", at("/accounts"), [], { windows: ["Note details"], shown: [] }))).toEqual(["2", "3"]));
+    it("elsewhere in the title: starts at the beginning and offers that window's first step", () => {
+      const wf = planWorkflow(loose, "log-note", at("/accounts"), [], { windows: ["Delete note?"], shown: [] });
+      expect(ids(wf)).toEqual(["1", "2", "3"]);
+      expect(wf.resumeChoices).toEqual([{ stepId: "log-note-2", instruction: "Enter the **Note**.", window: "Delete note?" }]);
+      expect(wf.steps.every((s) => !s.skipIfFilled)).toBe(true);
+    });
+    it("the user's pick: starts there, with filled fields passed over", () => {
+      const wf = planWorkflow(loose, "log-note", at("/accounts"), [], { windows: ["Delete note?"], shown: [], startAt: "log-note-2" });
+      expect(ids(wf)).toEqual(["2", "3"]);
+      expect(wf.resumeChoices).toBeUndefined();
+      expect(wf.steps[0]!.skipIfFilled).toBe(true);
+    });
+    it("a pick that isn't a step on this page is ignored", () =>
+      expect(ids(planWorkflow(loose, "log-note", at("/accounts"), [], { windows: [], shown: [], startAt: "other-9" }))).toEqual(["1", "2", "3"]));
+  });
+});

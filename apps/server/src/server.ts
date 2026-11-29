@@ -3,7 +3,7 @@
  *   GET  /                 human-readable status (no tenant data in database mode)
  *   GET  /api/health       { ok, mode, ai }
  *   POST /api/ask   { question, pageUrl }                           → Answer (three-part)        [auth]
- *   POST /api/plan  { processId, pageUrl, completedStepIds, appId? } → Workflow (+appId, version) [auth]
+ *   POST /api/plan  { processId, pageUrl, completedStepIds, appId?, ui? } → Workflow (+appId, version) [auth]
  *
  * Modes:
  *   file mode      (no DATABASE_URL): knowledge from output/<app>/latest/knowledge.json, no auth (dev only)
@@ -34,6 +34,13 @@ const PlanBody = z.object({
   pageUrl: z.string().max(2048).optional(),
   completedStepIds: z.array(z.string().max(200)).max(500).default([]),
   appId: z.string().max(100).optional(),
+  /**
+   * What the page shows (open window titles, steps inside an open window or menu): resume inside the page.
+   * startAt: the step the user picked when asked where to start.
+   */
+  ui: z.object({
+    windows: z.array(z.string().max(200)).max(20), shown: z.array(z.string().max(200)).max(100), startAt: z.string().max(200).optional(),
+  }).optional(),
 });
 
 class HttpError extends Error { constructor(readonly status: number, msg: string) { super(msg); } }
@@ -190,13 +197,13 @@ export async function startAnswerServer(opts: {
       }
 
       // /api/plan
-      const { processId, pageUrl, completedStepIds, appId } = parse(PlanBody, body);
+      const { processId, pageUrl, completedStepIds, appId, ui } = parse(PlanBody, body);
       const hit = await packFor(source, principal.tenantId, pageUrl, appId);
       if (!hit) throw new HttpError(404, "No knowledge for this page's application.");
       const toPage = processId.startsWith("page:") ? processId.slice(5) : null;
       if (toPage ? !hit.pack.pages.some((p) => p.template === toPage) : !hit.pack.processes.some((p) => p.id === processId))
         throw new HttpError(400, toPage ? `Unknown page "${toPage}".` : `Unknown process "${processId}".`);
-      const wf = toPage ? planToPage(hit.pack, toPage, pageUrl) : planWorkflow(hit.pack, processId, pageUrl, completedStepIds);
+      const wf = toPage ? planToPage(hit.pack, toPage, pageUrl) : planWorkflow(hit.pack, processId, pageUrl, completedStepIds, ui);
       await audit(principal, "plan", `${hit.pack.appId}/${processId}`, { steps: wf.steps.length, completed: completedStepIds.length, knowledgeVersion: hit.version });
       return send(res, 200, { ...wf, appId: hit.pack.appId, knowledgeVersion: hit.version });
     } catch (e) {

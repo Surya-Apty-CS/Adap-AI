@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Before a guide: open windows that would hide the balloon are closed, safely. */
 import { beforeEach, describe, expect, it } from "vitest";
-import { closePopups, holds, openPopups } from "../src/popups.js";
+import { areaNames, closePopups, holds, openContainers, openPopups, windowTitle } from "../src/popups.js";
 
 const add = (html: string) => { const d = document.createElement("div"); d.innerHTML = html; document.body.append(d.firstElementChild!); };
 // jsdom has no layout: by default the target is hidden and every window hides it (the geometry has its own e2e).
@@ -180,5 +180,35 @@ describe("a window that stops hiding the target", () => {
     const r = await run({ targetHidden: () => true, hidesTarget: (w) => w.id === "front" || (w.id === "behind" && frontOpen()) });
     expect(r).toMatchObject({ closed: 1, left: 0 });
     expect(document.querySelector("#behind")).not.toBeNull();
+  });
+});
+
+describe("what is open, for starting partway through", () => {
+  it("a window's title: its label, else what it's labelled by, else its first heading", () => {
+    add(`<div role="dialog" id="a" aria-label="New Task"><h2>Ignored</h2></div>`);
+    add(`<div role="dialog" id="b" aria-labelledby="bt"><span id="bt">New  Appointment</span></div>`);
+    add(`<div role="dialog" id="c"><h3>New Email</h3><p>body</p></div>`);
+    expect(["a", "b", "c"].map((id) => windowTitle(document.querySelector(`#${id}`)!))).toEqual(["New Task", "New Appointment", "New Email"]);
+  });
+  it("a window with no name: an empty title; a missing labelled-by id falls back to the heading; the .modal-title class counts", () => {
+    add(`<div role="dialog" id="n"><p>text</p></div>`);
+    add(`<div role="dialog" id="g" aria-labelledby="gone"><h2>New Milestone</h2></div>`);
+    add(`<div role="dialog" id="t"><div class="modal-title">New Issue</div></div>`);
+    expect(["n", "g", "t"].map((id) => windowTitle(document.querySelector(`#${id}`)!))).toEqual(["", "New Milestone", "New Issue"]);
+  });
+  it("an area names a window when all its words are in the title (one word: at its start)", () => {
+    expect(areaNames("New Task", "new task – details")).toBe(true);
+    expect(areaNames("New Task", "Edit Profile")).toBe(false);
+    expect(areaNames("New Task", "")).toBe(false);
+    expect(areaNames(undefined, "New Task")).toBe(false);
+    // One word: only at the start of the title ("Delete task?" is another window).
+    expect(areaNames("Task", "Task details")).toBe(true);
+    expect(areaNames("Task", "Delete task?")).toBe(false);
+  });
+  it("open menus count as something the user opened; a plain list doesn't", () => {
+    add(`<ul role="menu" id="m"><li role="menuitem">New Task</li></ul>`);
+    add(`<ul role="listbox" id="l"><li role="option">A</li></ul>`);
+    expect(openContainers().map((e) => e.id)).toEqual(["m"]);
+    expect(openPopups().map((e) => e.id)).toEqual([]);
   });
 });

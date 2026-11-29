@@ -6,12 +6,12 @@
 import { LabelIndex, liveFieldLabel, resolveOne, walkDeep } from "@adap/dom-engine";
 import type { WorkflowStep } from "@adap/shared";
 import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
-import type { ToBackground, ToContent } from "./messages.js";
+import type { PageUi, ToBackground, ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
 import { relabelInstruction } from "./relabel.js";
 import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
 import { hasUnsavedIn, startPageState, unsavedFields } from "./page-state.js";
-import { closePopups, holds, targetCover } from "./popups.js";
+import { areaNames, closePopups, holds, openContainers, openPopups, targetCover, windowTitle } from "./popups.js";
 
 let balloon: Balloon | null = null;
 let cleanup: (() => void) | null = null;
@@ -204,23 +204,84 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   cleanup = () => { clearInterval(follow); unwatch(); };
 }
 
+/** The app's own popup panels (component-library overlays without ARIA roles), from its UI profile. */
+async function popupSelectors(): Promise<string[]> {
+  const content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as { ui?: { popupSelectors?: string[] } } | null;
+  return content?.ui?.popupSelectors ?? [];
+}
+/** The guide's steps found on this page right now (no waiting), with their elements. */
+function stepTargets(steps: WorkflowStep[]): [WorkflowStep, Element][] {
+  const out: [WorkflowStep, Element][] = [];
+  let idx: LabelIndex | null = null; // one index of the page for all steps (building it walks the whole page)
+  for (const s of steps.slice(0, 20)) {
+    if (s.kind !== "action" || !frameMatches(s)) continue;
+    const el = findBySelectors(s) ?? (s.target ? (idx ??= new LabelIndex(document)).locate(s.target) : null);
+    if (el && visible(el)) out.push([s, el]);
+  }
+  return out;
+}
+
+/**
+ * An open window may be where the user is in this process, but its name matches loosely: ask where to start,
+ * pointing at that window. One button per possible start, and the beginning.
+ */
+async function chooseStart(msg: Extract<ToContent, { type: "guide:choose-start" }>): Promise<void> {
+  if (window.top !== window) return;
+  clear();
+  showToken++;
+  const extra = await popupSelectors();
+  const plain = (t: string) => t.replace(/\*\*/g, "").replace(/\.$/, "");
+  const win = openPopups(extra).find((w) => windowTitle(w) === msg.choices[0]!.window) ?? null;
+  const pick = (stepId: string | null) => { clear(); send({ type: "guide:start-at", stepId }); };
+  balloon = new Balloon({ done: () => {}, skip: () => {}, stop: () => { send({ type: "guide:stop" }); clear(); } });
+  balloon.showInfo(win, {
+    title: msg.title,
+    lines: [
+      msg.choices.length === 1
+        ? `Is **${msg.choices[0]!.window}** the window you're working in for this? If so, the guide continues there.`
+        : "One of these open windows may be where you are in this. Where do you want to start?",
+    ],
+    buttons: [
+      ...msg.choices.map((c, i) => ({ label: `Continue: ${plain(c.instruction)}${msg.choices.length > 1 ? ` (${c.window})` : ""}`, ...(i === 0 ? { primary: true } : {}), onClick: () => pick(c.stepId) })),
+      { label: "Start from the beginning", onClick: () => pick(null) },
+    ],
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => {
   if (msg.type === "guide:show") void onShow(msg);
+  else if (msg.type === "guide:choose-start") void chooseStart(msg);
   else if (msg.type === "guide:hide") { showToken++; clear(); }
   else if (msg.type === "docs:point") {
     void pointAt(msg).then((found) => sendResponse({ found }), () => sendResponse({ found: false }));
     return true; // answer asynchronously (the background waits to know whether any frame found the field)
   }
   else if (msg.type === "docs:find-record") void findRecord(msg);
+  else if (msg.type === "page:ui-state") {
+    void (async () => {
+      const extra = await popupSelectors();
+      const windows = openPopups(extra).map(windowTitle).filter(Boolean);
+      const open = openContainers(extra);
+      // Only steps found inside something the user opened: a field or button lying on the page proves nothing.
+      const shown = open.length ? stepTargets(msg.steps).filter(([, el]) => open.some((w) => holds(w, el))).map(([s]) => s.id) : [];
+      return { windows, shown } satisfies PageUi;
+    })().then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   else if (msg.type === "page:clear-popups") {
     void (async () => {
       // The app's own popup panels (component-library overlays without ARIA roles), from its profile.
-      const content = (await chrome.runtime.sendMessage({ type: "content:get" }).catch(() => null)) as { ui?: { popupSelectors?: string[] } } | null;
+      const extra = await popupSelectors();
       const target = msg.step && msg.step.kind !== "goto" ? (msg.step.kind === "choose-record" ? findRecordList(msg.step) : findElement(msg.step)) : null;
+      // A window holding any of the guide's steps on this page is the form the user is working in: it stays. A later
+      // step with a recorded window counts only in that window (a "Save" in an unrelated dialog is a look-alike).
+      const later = stepTargets(msg.steps ?? []);
+      const isNeeded = (win: Element) => (!!target && holds(win, target))
+        || later.some(([st, el]) => holds(win, el) && (!st.target?.area || areaNames(st.target.area, windowTitle(win))));
       // No target found on this page: nothing is known to hide it, so nothing is closed.
-      const cover = target ? targetCover(target, content?.ui?.popupSelectors ?? []) : null;
+      const cover = target ? targetCover(target, extra) : null;
       return closePopups({
-        keep: (win) => !!target && holds(win, target), unsaved: hasUnsavedIn, extra: content?.ui?.popupSelectors ?? [],
+        keep: isNeeded, unsaved: hasUnsavedIn, extra,
         targetHidden: () => !!cover?.hidden(), hidesTarget: (win) => !!cover?.hides(win),
       });
     })().then(sendResponse, () => sendResponse(null));
