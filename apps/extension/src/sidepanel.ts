@@ -210,9 +210,17 @@ $<HTMLFormElement>("ask").addEventListener("submit", (e) => {
 const mic = $<HTMLButtonElement>("mic"), voiceStatus = $("voice-status"), voiceText = $("voice-text"), quiet = $<HTMLButtonElement>("voice-quiet");
 const speakToggle = $<HTMLInputElement>("speak-answers");
 const voice = new VoiceInput(), speaker = new Speaker();
-let readAloud = true;
-void chrome.storage.local.get("speakAnswers").then((v) => { readAloud = v.speakAnswers !== false; speakToggle.checked = readAloud; });
-speakToggle.addEventListener("change", () => { readAloud = speakToggle.checked; void chrome.storage.local.set({ speakAnswers: readAloud }); if (!readAloud) stopSpeaking(); });
+/**
+ * Reading answers aloud is switched off for now (owner's decision, 2026-11-28): voice questions still work,
+ * answers are shown only. The code stays; set this to true to bring speech back (the setting reappears).
+ */
+const SPEECH_OUTPUT = false;
+let readAloud = SPEECH_OUTPUT;
+const speakSetting = speakToggle.closest("label");
+// display:none, not just hidden: the label's inline display:block would win over [hidden].
+if (speakSetting) { speakSetting.hidden = !SPEECH_OUTPUT; if (!SPEECH_OUTPUT) speakSetting.style.display = "none"; }
+if (SPEECH_OUTPUT) void chrome.storage.local.get("speakAnswers").then((v) => { readAloud = v.speakAnswers !== false; speakToggle.checked = readAloud; });
+speakToggle.addEventListener("change", () => { if (!SPEECH_OUTPUT) return; readAloud = speakToggle.checked; void chrome.storage.local.set({ speakAnswers: readAloud }); if (!readAloud) stopSpeaking(); });
 
 function status(html: string | null): void {
   voiceStatus.hidden = html === null && quiet.hidden;

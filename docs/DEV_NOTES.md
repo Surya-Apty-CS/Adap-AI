@@ -1315,3 +1315,20 @@ The owner then asked for every balloon to look at its surroundings before placin
 **Alternatives considered:**
 - Continuous hands-free listening: rejected. It is always on and easy to trigger by accident; push-to-talk is clearer about when the microphone listens.
 - Sending audio to the answer server (a server-side speech model): rejected for now. It would need a new service and would move voice data to our server. The browser's recognition is local where available.
+
+
+---
+
+## 2026-11-28 — Voice mode: reading answers aloud switched off
+
+**Why:** the owner tried voice mode. Asking by voice works well enough to keep; reading answers aloud should stop for now. The owner asked to keep the code.
+
+**What:** one switch in `sidepanel.ts`, `SPEECH_OUTPUT = false`.
+- Answers to spoken questions are shown only, never read aloud.
+- The "Read answers to spoken questions aloud" setting is hidden.
+- "Read that again" is no longer a command, so it is asked as a question instead.
+- A saved setting from earlier use is ignored.
+- Voice questions, interim words, the on-device/online status, the voice commands ("guide me", "show me", "take me there", "skip step", "stop the guide") and the microphone permission tab are unchanged.
+- To bring speech back, set the switch to `true`: the setting reappears and the speech code (`Speaker`, `speakAnswer`) works as before.
+
+**Verification:** the side panel browser check (15 checks) shows the following. A spoken question is asked and its answer shown, nothing is read aloud, the setting is hidden, "guide me" still starts the guide, and Esc still stops listening. Unit tests 275/275 (the speech code's unit tests still pass, so it stays ready); typecheck clean.
