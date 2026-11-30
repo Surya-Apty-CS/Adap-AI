@@ -153,3 +153,84 @@ export function listAnchor(target: Element): Element {
   }
   return target;
 }
+
+/** Where a balloon points for one step, and what its card must stay off. */
+export interface BalloonFocus {
+  /** What the ring frames and the arrow points at. */
+  anchor: Element;
+  /** The open list around a pointed-at option: the card sits beside it, never over the other options. */
+  list: Element | null;
+}
+
+/** Lower case, letters and digits only, single spaces: "New  Activity…" → "new activity". */
+const words = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * The names an option shows the user: its aria-label, its aria-labelledby text, its whole text, and its
+ * first line of text (lookup results add a subtitle: "Acme Corp" over "Account, Boston"). Only the first
+ * line, never every line: a subtitle like "Account" would otherwise match "select the account".
+ */
+function optionLabels(el: Element): string[] {
+  const out = [el.getAttribute("aria-label") ?? ""];
+  const ids = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+  if (ids.length) {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    out.push(ids.map((id) => (root.getElementById?.(id) ?? el.ownerDocument.getElementById(id))?.textContent ?? "").join(" "));
+  }
+  out.push(el.textContent ?? "");
+  const first = Array.from(el.querySelectorAll("*")).find((x) => !x.firstElementChild && (x.textContent ?? "").trim());
+  if (first) out.push(first.textContent ?? "");
+  return [...new Set(out.map(words).filter(Boolean))];
+}
+
+/** Whether the step's words name this label (as whole words). */
+const names = (text: string, label: string) => label.length >= 2 && label.length <= 80 && ` ${text} `.includes(` ${label} `);
+
+/** The option element around `target` (a role-built item, or the link/button itself). */
+function optionOf(target: Element): Element {
+  for (let n: Element | null = target, i = 0; n && i < 4; n = composedParent(n), i++) {
+    if (ITEM_ROLES.test(n.getAttribute("role") ?? "")) return n;
+  }
+  return target.closest("a, button") ?? target;
+}
+
+/** The options of a list: role-built items, else the links and buttons in its entries. */
+function optionsIn(list: Element): Element[] {
+  const roled = Array.from(list.querySelectorAll("[role]")).filter((x) => ITEM_ROLES.test(x.getAttribute("role") ?? ""));
+  return (roled.length ? roled : Array.from(list.querySelectorAll("li a, li button"))).filter(hasBox);
+}
+
+/**
+ * The decision for every balloon (workflow steps and tips alike): where to point, given the element the
+ * guide found and the words the balloon shows. `text` is one string, or several in priority order
+ * (the instruction and detail first, the process title after): the first that names any option decides.
+ *
+ *  - The words name exactly one option of the open list ("Choose **Log a Call**"): point at that option
+ *    directly, whether the guide found that option, another one, or only the list. The card still keeps
+ *    clear of the whole list so the other options stay readable.
+ *  - A label contained in another named label yields to it ("New Task" over "Task").
+ *  - The words name no option ("Choose the activity type") or several ("Choose Medium or High"): the user
+ *    picks, so the whole list is framed.
+ *  - A field: its stable wrapper (fieldAnchor). Anything else: the element itself.
+ * Never both: one highlight per balloon. Nothing here knows about any application; it reads only roles,
+ * list structure and the balloon's own words.
+ */
+export function balloonFocus(target: Element, text: string | string[] = ""): BalloonFocus {
+  const ownList = LIST_ROLES.test(target.getAttribute("role") ?? "") && hasBox(target) ? target : null;
+  const list = ownList ?? (() => { const l = listAnchor(target); return l === target ? null : l; })();
+  if (!list) return { anchor: fieldAnchor(target), list: null };
+  const options = optionsIn(list);
+  if (!ownList) { const own = optionOf(target); if (!options.includes(own)) options.push(own); }
+  const labelled = options.map((o) => ({ o, ls: optionLabels(o) }));
+  for (const t of typeof text === "string" ? [text] : text) {
+    const said = words(t);
+    if (!said) continue;
+    const named = labelled.flatMap(({ o, ls }) => { const l = ls.find((x) => names(said, x)); return l ? [{ o, l }] : []; });
+    if (!named.length) continue;
+    const kept = named.filter((x) => !named.some((y) => y.l !== x.l && names(y.l, x.l)));
+    if (kept.length === 1) return { anchor: kept[0]!.o, list };
+    break; // several options named: a choice
+  }
+  // Nothing fixed: the user chooses from the whole list (a list on the page that is a field: its wrapper).
+  return { anchor: ownList ? fieldAnchor(target) : list, list: null };
+}
