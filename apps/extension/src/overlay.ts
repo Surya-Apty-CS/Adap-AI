@@ -8,18 +8,17 @@
  *  - The card is placed beside the target AND any open popup (listbox, menu, calendar), never over them.
  *  - Inside a modal <dialog> (top layer) the balloon moves into the dialog; otherwise it would render
  *    under the dialog and its buttons would be inert.
- *  - Fields are anchored by their wrapper (fieldAnchor), not the deepest input: lookups and comboboxes
- *    swap their input when clicked, and the wrapper survives that. Buttons and links stay exact.
- *  - An option in an open menu or list is anchored by the list (listAnchor): the ring frames the list, a
- *    light outline marks the option, and the card goes beside the list so every option stays readable.
+ *  - Where to point is decided for every balloon by balloonFocus (from the found element and the balloon's
+ *    own words): an option the words name is pointed at directly, an open list the user picks from is
+ *    framed whole, a field is held by its wrapper (lookups swap their input when clicked), buttons and
+ *    links stay exact. One highlight per balloon, never a list and an option at once.
+ *  - Pointing at an option, the card still keeps clear of its whole list so every option stays readable.
  */
-import { composedParent, fieldAnchor, listAnchor } from "@adap/dom-engine";
+import { balloonFocus, composedParent } from "@adap/dom-engine";
 
 const STYLE = `
 :host { all: initial; }
 .ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); transition: top .12s ease, left .12s ease, width .12s ease, height .12s ease, box-shadow .2s ease; z-index: 2147483646; }
-.mark { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 4px; background: rgba(47,111,237,.12); box-shadow: 0 0 0 3px rgba(47,111,237,.3); z-index: 2147483646; }
-.mark[hidden] { display: none; }
 .card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
 .card.warn { border-color: #d97706; }
 .card.covered, .arrow.covered { visibility: hidden; pointer-events: none; }
@@ -241,9 +240,10 @@ export class Balloon {
   private anchor: Element | null = null;
   /** The element the guide named (the input, the button); the anchor is derived from it. */
   private target: Element | null = null;
-  /** The option to pick when the anchor is its list; outlined inside the list's ring. */
-  private item: Element | null = null;
-  private mark: HTMLDivElement;
+  /** The open list around a pointed-at option: the card keeps clear of all of it. */
+  private list: Element | null = null;
+  /** The balloon's words, most telling first (instruction and detail, then the title): they decide between an option and its whole list. */
+  private text: string[] = [];
   private engaged = false;
   private popup: Box | null = null;
   private lastPopupCheck = 0;
@@ -264,9 +264,8 @@ export class Balloon {
     this.host = document.createElement("adap-guide");
     this.host.id = id;
     this.root = this.host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="mark" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
+    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
     this.ring = this.root.querySelector(".ring")!;
-    this.mark = this.root.querySelector(".mark")!;
     this.card = this.root.querySelector(".card")!;
     this.jump = this.root.querySelector(".jump")!;
     this.arrow = this.root.querySelector(".arrow")!;
@@ -297,6 +296,7 @@ export class Balloon {
 
   show(anchor: Element | null, c: BalloonContent): void {
     this.host.dataset.kind = "step";
+    this.text = [`${c.instruction}\n${c.detail ?? ""}`, c.title];
     this.host.dataset.stepId = c.stepId;
     this.host.dataset.anchored = String(!!anchor);
     this.card.classList.remove("warn");
@@ -322,6 +322,7 @@ export class Balloon {
   /** A general balloon (field tip, rule message, "here it is"), not a workflow step. */
   showInfo(anchor: Element | null, c: InfoContent): void {
     this.host.dataset.kind = "info";
+    this.text = [c.lines.join("\n"), c.title];
     this.host.dataset.anchored = String(!!anchor);
     this.card.classList.toggle("warn", c.tone === "warn");
     this.arrow.classList.toggle("warn", c.tone === "warn");
@@ -366,11 +367,12 @@ export class Balloon {
     go();
   }
 
-  /** The anchor for a named element: an option's list, a field's wrapper, else the element itself. */
+  /** Where to point for the found element, decided afresh for every step (and every re-render). */
   private anchorFor(target: Element): Element {
-    const list = listAnchor(target);
-    this.item = list === target ? null : target;
-    return list !== target ? list : fieldAnchor(target);
+    const f = balloonFocus(target, this.text);
+    this.list = f.list;
+    this.host.dataset.focus = f.list ? "option" : f.anchor === target ? "exact" : "container";
+    return f.anchor;
   }
 
   private start(target: Element | null): void {
@@ -382,10 +384,10 @@ export class Balloon {
     // Already working in the field (e.g. a tip shown on focus).
     if (anchor && within(deepActive(), anchor)) this.engaged = true;
     this.adopt();
+    // An option further down a scrolling list: bring it into the list's view first (nearest: no page jump).
+    if (anchor && this.list && !same) try { anchor.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { /* detached */ }
     // Below the fold, inside a scrolled panel, or off to the side: scroll it into view (no-op when already visible).
     if (anchor && !same) this.bringIntoView();
-    // An option further down a scrolling list: bring it into the list's view (nearest: no page jump).
-    if (this.item && !same) try { this.item.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { /* detached */ }
     cancelAnimationFrame(this.raf);
     const tick = () => { try { this.position(); } catch { /* never break the page */ } this.raf = requestAnimationFrame(tick); };
     tick();
@@ -439,7 +441,6 @@ export class Balloon {
     if (!r || (r.width === 0 && r.height === 0)) {
       this.ring.hidden = true;
       this.jump.hidden = true;
-      this.mark.hidden = true;
       this.place(16, vw - cw - 16, vw, vh, cw, ch);
       return;
     }
@@ -450,7 +451,6 @@ export class Balloon {
       // Out of view (the user scrolled away, or the page wouldn't scroll): no ring over unrelated content,
       // the card waits at the edge it's beyond, with a button that brings it back.
       this.ring.hidden = true;
-      this.mark.hidden = true;
       const down = r.top >= vh || (r.top > 0 && r.left >= vw);
       this.jump.textContent = down ? "↓ Scroll to the highlighted item" : "↑ Scroll to the highlighted item";
       this.jump.hidden = false;
@@ -467,22 +467,20 @@ export class Balloon {
     if (now - this.lastCoverCheck > 200) { this.lastCoverCheck = now; this.covered = exposure(this.anchor!, seen, popup) < 0.7; }
     if (this.covered) {
       this.ring.hidden = true;
-      this.mark.hidden = true;
       this.setCovered(true);
       return;
     }
     this.ring.hidden = false;
-    this.positionMark(seen);
     Object.assign(this.ring.style, { top: `${seen.top - 4}px`, left: `${seen.left - 4}px`, width: `${seen.right - seen.left + 8}px`, height: `${seen.bottom - seen.top + 8}px` });
 
-    // Keep clear of the target and its open popup; prefer the side when a popup is open (it usually drops below).
-    const avoid = popup ? union(seen, popup) : seen;
-    // An option in a list: the card lines up with the option, and the arrow points at it, not the list's middle.
-    // Only the part of the option that shows in the list counts (scrolled out of the list's view: the list).
-    const it = this.item?.isConnected ? box(this.item.getBoundingClientRect()) : null;
-    const vis = it && { top: Math.max(it.top, seen.top), left: Math.max(it.left, seen.left), bottom: Math.min(it.bottom, seen.bottom), right: Math.min(it.right, seen.right) };
-    const aim = vis && vis.bottom - vis.top >= 4 && vis.right - vis.left >= 4 ? vis : seen;
-    const midTop = Math.min(Math.max(8, aim !== seen ? aim.top - 16 : r.top), vh - ch - 8);
+    // Keep clear of the target, the list around a pointed-at option (every option stays readable) and any
+    // open popup; prefer the side when a popup is open (it usually drops below).
+    const listBox = this.list?.isConnected ? visibleBox(this.list, this.list.getBoundingClientRect()) : null;
+    const around = listBox ? union(seen, listBox) : seen;
+    const avoid = popup ? union(around, popup) : around;
+    // The card lines up with the target (an option: that option, not the list's middle); the arrow points at it.
+    const aim = seen;
+    const midTop = Math.min(Math.max(8, this.list ? aim.top - 16 : r.top), vh - ch - 8);
     const midLeft = Math.min(Math.max(8, r.left), vw - cw - 8);
     const alignRight = Math.min(Math.max(8, r.right - cw), vw - cw - 8);
     const alignBottom = Math.min(Math.max(8, aim.bottom - ch + 16), vh - ch - 8);
@@ -495,7 +493,7 @@ export class Balloon {
     };
     // Default order. Fields go beside: below a field is where its dropdown/calendar opens and where the next
     // field is. Lists go beside too: above or below would cover the button that opened them, or the options.
-    const order = (popup || this.isField() || this.item ? ["right", "left", "above", "below"] : ["below", "above", "right", "left"]).flatMap((k) => sides[k]!);
+    const order = (popup || this.isField() || this.list ? ["right", "left", "above", "below"] : ["below", "above", "right", "left"]).flatMap((k) => sides[k]!);
     const rectOf = (p: { top: number; left: number }): Box => ({ top: p.top, left: p.left, bottom: p.top + ch, right: p.left + cw });
     const fits = (p: { top: number; left: number }) => p.top >= 8 && p.left >= 8 && p.top + ch <= vh - 8 && p.left + cw <= vw - 8 && !overlaps(rectOf(p), avoid);
     const fitting = order.filter(fits);
@@ -530,16 +528,6 @@ export class Balloon {
       Object.assign(this.arrow.style, { left: `${x - 6}px`, top: `${y - 6}px` });
       this.arrow.hidden = false;
     }
-  }
-
-  /** Outline the option to pick inside its list's ring (clipped to what of the list shows). */
-  private positionMark(seen: Box): void {
-    const it = this.item;
-    const r = it?.isConnected ? it.getBoundingClientRect() : null;
-    const b = r && { top: Math.max(r.top, seen.top), left: Math.max(r.left, seen.left), bottom: Math.min(r.bottom, seen.bottom), right: Math.min(r.right, seen.right) };
-    if (!b || b.bottom - b.top < 4 || b.right - b.left < 4) { this.mark.hidden = true; return; }
-    Object.assign(this.mark.style, { top: `${b.top - 1}px`, left: `${b.left - 1}px`, width: `${b.right - b.left + 2}px`, height: `${b.bottom - b.top + 2}px` });
-    this.mark.hidden = false;
   }
 
   private setCovered(on: boolean): void {

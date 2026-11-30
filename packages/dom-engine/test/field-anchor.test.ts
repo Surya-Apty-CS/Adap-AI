@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Balloon anchors: fields hold on to their wrapper (layout-dependent, checked in a real browser); buttons and links stay exact. */
 import { describe, expect, it } from "vitest";
-import { fieldAnchor, isFieldControl, listAnchor } from "../src/index.js";
+import { balloonFocus, fieldAnchor, isFieldControl, listAnchor } from "../src/index.js";
 
 const $ = (s: string) => document.querySelector(s)!;
 
@@ -62,5 +62,42 @@ describe("list anchor (options in open dropdowns)", () => {
     expect(listAnchor($("#t2"))).toBe($("#top"));
     const inner = root.querySelector("#inner")!;
     expect(listAnchor(inner)).toBe(inner);
+  }));
+
+  it("balloonFocus: points at an option the words name, frames the whole list when they don't, never both", () => withBoxes(() => {
+    document.body.innerHTML = `
+      <div id="menu" role="menu"><div role="menuitem" id="m1">Log a Call</div><div role="menuitem" id="m2"><span id="m2s">New Task</span></div><div role="menuitem" id="m3">Task</div></div>
+      <ul id="dd" style="${abs}"><li><a href="#a" id="d1">Clone</a></li><li><a href="#b" id="d2">Print</a></li></ul>
+      <button id="go">Save</button><input id="f">`;
+    // Named: the option itself, the list kept clear of.
+    expect(balloonFocus($("#m2s"), "Choose **New Task** from the menu.")).toEqual({ anchor: $("#m2"), list: $("#menu") });
+    expect(balloonFocus($("#d2"), "Click Print.")).toEqual({ anchor: $("#d2"), list: $("#dd") });
+    // Not fixed by the words: the user picks, the whole list.
+    expect(balloonFocus($("#m1"), "Choose the type of activity.")).toEqual({ anchor: $("#menu"), list: null });
+    // The words name a different option than the one found: that one ("New Task" contains "Task", so it wins).
+    expect(balloonFocus($("#m1"), "Pick New Task")).toEqual({ anchor: $("#m2"), list: $("#menu") });
+    // The guide found the list itself.
+    expect(balloonFocus($("#menu"), "Select Log a Call")).toEqual({ anchor: $("#m1"), list: $("#menu") });
+    expect(balloonFocus($("#menu"), "Select an activity")).toEqual({ anchor: $("#menu"), list: null });
+    // Whole words only: "printer" does not name "Print".
+    expect(balloonFocus($("#d1"), "Send to the printer")).toEqual({ anchor: $("#dd"), list: null });
+    // Not in a list: buttons exact, fields their wrapper.
+    expect(balloonFocus($("#go"), "Click Save")).toEqual({ anchor: $("#go"), list: null });
+    expect(balloonFocus($("#f"), "Type a name").list).toBeNull();
+  }));
+  it("balloonFocus: several named options are a choice; a subtitle doesn't hide an option's name; the instruction outranks the title", () => withBoxes(() => {
+    document.body.innerHTML = `
+      <div id="lb" role="listbox"><div role="option" id="lo">Low</div><div role="option" id="me">Medium</div><div role="option" id="hi">High</div></div>
+      <div id="res" role="listbox"><div role="option" id="acme"><span>Acme Corp</span><span>Account, Boston</span></div><div role="option" id="beta"><span>Beta LLC</span><span>Account, Austin</span></div></div>
+      <div id="menu" role="menu"><div role="menuitem" id="m1">Log a Call</div><div role="menuitem" id="m2">New Task</div></div>`;
+    expect(balloonFocus($("#lo"), "Choose Medium or High").anchor).toBe($("#lb"));
+    expect(balloonFocus($("#hi"), "Choose Medium or High").anchor).toBe($("#lb"));
+    expect(balloonFocus($("#beta"), "Select Acme Corp")).toEqual({ anchor: $("#acme"), list: $("#res") });
+    // A subtitle word alone names nothing.
+    expect(balloonFocus($("#acme"), "Select the account").anchor).toBe($("#res"));
+    // The process title names another option; the instruction decides.
+    expect(balloonFocus($("#m2"), ["Choose Log a Call", "Create a New Task"]).anchor).toBe($("#m1"));
+    // The instruction names none: the title decides.
+    expect(balloonFocus($("#m1"), ["Choose the activity", "New Task"]).anchor).toBe($("#m2"));
   }));
 });

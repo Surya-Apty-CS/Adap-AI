@@ -1332,3 +1332,34 @@ The owner then asked for every balloon to look at its surroundings before placin
 - To bring speech back, set the switch to `true`: the setting reappears and the speech code (`Speaker`, `speakAnswer`) works as before.
 
 **Verification:** the side panel browser check (15 checks) shows the following. A spoken question is asked and its answer shown, nothing is read aloud, the setting is hidden, "guide me" still starts the guide, and Esc still stops listening. Unit tests 275/275 (the speech code's unit tests still pass, so it stays ready); typecheck clean.
+
+
+---
+
+## 2026-11-29 — Balloons on dropdown options: the named option, or the whole list, never both
+
+**Why:** on an open dropdown the balloon drew two highlights: a ring around the whole list and an outline on one option. The owner asked for one decision per step:
+- if the balloon's words (or the process) name the option, point straight at it;
+- if the user has to choose and the process doesn't fix one option, frame the whole list;
+- no overlay on the application.
+The decision should be generic (roles, list structure, the balloon's words), not tied to any application.
+
+**What:** a new function `balloonFocus(target, text)` in `packages/dom-engine/src/field-anchor.ts`. The balloon calls it for every step, every tip and every re-render (`overlay.ts` `anchorFor`). It returns `{ anchor, list }`:
+- **Option named:** the found element is an option in an open list (`listAnchor`) and its label appears in the words as whole words. The ring frames that option, and `list` is the list, which the card keeps clear of so the other options stay readable.
+- **Another option named:** the words name a different option of the same list, or the guide found only the list itself. That option is pointed at. A label contained in another named label yields to it ("New Task" over "Task"). Two independent named options ("Choose Medium or High") mean the user chooses, so the whole list is framed.
+- **Nothing fixed:** the whole list is framed, with no option highlight.
+- **Not in a list:** unchanged. Fields get their wrapper (`fieldAnchor`), buttons and links stay exact. A list that is itself a page field (a listbox in a form) falls back to its wrapper.
+- **The words, in priority order:** the step's instruction and detail first, then the process title; for tips, their lines then their title. The first that names any option decides, so a title such as "Create a task" can't override an instruction that names another option. An option's names are its aria-label, its aria-labelledby text, its whole text and its first line of text, so a result with a subtitle ("Acme Corp" above "Account, Boston") is still named by "Acme Corp". Matching uses letters and digits only, case-insensitive, whole words ("printer" doesn't name "Print").
+- **Removed:** the `.mark` option outline and its positioning code. One ring per balloon.
+- **Card placement:** the keep-clear area is the target plus the list's visible box plus any open popup. The card prefers the side of the list, lines up with the pointed-at option, and its arrow points at it.
+- An option further down a scrolling list is scrolled into the list's view (nearest) before the usual bring-into-view.
+- The host element carries `data-focus` (`option`, `container` or `exact`) for tests.
+
+**Verification:** unit test with menus, role-free floating lists, named and unnamed options, the list itself as target, whole-word matching, buttons and fields. Typecheck clean.
+
+**Alternatives considered:**
+- Keeping both highlights with a fainter list ring: rejected. The owner asked for one highlight.
+- Deciding from the step's stored element alone (a recorded click on an option means "that option"): rejected. Recordings often catch an arbitrary option of a free choice; the words say what the process really fixes.
+- Matching labels by substring: rejected. "Print" would match "printer"; whole words avoid that.
+
+

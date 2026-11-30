@@ -9,4 +9,5 @@ export * from "./picker/index.js";
 export * from "./doc-runtime/index.js";
 export * from "./field-label.js";
 export { visualLabel, keyLabel, liveFieldLabel, labelHints, type LabelHint } from "./visual-label.js";
-export { fieldAnchor, isFieldControl, listAnchor } from "./field-anchor.js";
+export { balloonFocus, fieldAnchor, isFieldControl, listAnchor } from "./field-anchor.js";
+export type { BalloonFocus } from "./field-anchor.js";
