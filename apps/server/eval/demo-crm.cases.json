@@ -1,0 +1,26 @@
+{
+  "appId": "app_demo-crm",
+  "pack": "packages/guide-core/test/fixtures/demo-knowledge.json",
+  "cases": [
+    { "id": "d01", "question": "how do I create an opportunity", "page": "/", "expect": ["guide:create-opportunity"], "note": "easy: matcher" },
+    { "id": "d02", "question": "add a new customer", "page": "/", "expect": ["guide:create-account"], "note": "alias" },
+    { "id": "d03", "question": "I just closed a big sale and want to put it in the system", "page": "/accounts", "expect": ["guide:create-opportunity"], "note": "no keyword overlap with the title" },
+    { "id": "d04", "question": "hw do i ad a new contct", "page": "/contacts", "expect": ["guide:discovered-create-contact"], "note": "typos" },
+    { "id": "d05", "question": "the deal slipped to next quarter, how do I push the date out", "page": "/opportunities", "expect": ["guide:edit-opportunity", "field:Close Date"], "note": "paraphrase of edit close date" },
+    { "id": "d06", "question": "where do I set how likely we are to win", "page": "/opportunities", "expect": ["field:Probability (%)", "field:Stage"], "note": "field by description" },
+    { "id": "d07", "question": "where can I change my display name", "page": "/", "expect": ["field:Display name"], "note": "field on settings" },
+    { "id": "d08", "question": "take me to my notification preferences", "page": "/accounts", "expect": ["field:Notifications", "page:/settings"], "note": "tab revealed field" },
+    { "id": "d09", "question": "what do I need to check before handing a deal to delivery", "page": "/", "expect": ["doc:deal-handover"], "note": "checklist by paraphrase" },
+    { "id": "d10", "question": "can I set a contact's type to Employee for a client?", "page": "/contacts", "expect": ["doc:employee-contact-type"], "note": "validation rule" },
+    { "id": "d11", "question": "what goes in the handover notes for a renewal", "page": "/opportunities", "expect": ["doc:handover-notes-renewal"], "note": "tip" },
+    { "id": "d12", "question": "how do I run payroll", "page": "/", "expect": ["none"], "note": "not covered: must say so" },
+    { "id": "d13", "question": "how do I export all accounts to excel", "page": "/accounts", "expect": ["none"], "note": "not in knowledge" },
+    { "id": "d14", "question": "what is a stage", "page": "/", "expect": ["none"], "note": "definition: no target" },
+    { "id": "d15", "question": "show me the list of all companies we work with", "page": "/settings", "expect": ["page:/accounts"], "note": "page by synonym" },
+    { "id": "d16", "question": "and how do I change its industry?", "page": "/accounts", "history": [{ "question": "how do I add a new account", "answer": "guide: Create an account" }], "expect": ["guide:edit-account", "field:Industry"], "note": "follow-up uses history" },
+    { "id": "d17", "question": "rename a customer", "page": "/accounts", "expect": ["guide:edit-account"], "note": "alias" },
+    { "id": "d18", "question": "I want to update something", "page": "/", "expect": ["clarify"], "note": "too vague: ask" },
+    { "id": "d19", "question": "where's the field for the deal's website", "page": "/opportunities", "expect": ["field:Website", "none"], "note": "website is on accounts, not deals" },
+    { "id": "d20", "question": "who referred this lead to us, where do I record that", "page": "/opportunities/new", "expect": ["field:Lead source", "field:Campaign"], "note": "field by meaning" }
+  ]
+}

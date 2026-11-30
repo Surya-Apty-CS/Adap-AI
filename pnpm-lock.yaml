@@ -116,6 +116,9 @@ importers:
       '@adap/shared':
         specifier: workspace:*
         version: link:../shared
+      zod:
+        specifier: ^4.3.0
+        version: 4.6.7
 
   packages/persistence:
     dependencies:

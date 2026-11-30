@@ -9,7 +9,15 @@ export interface ServerConfig {
   outputDir: string;
   anthropicApiKey: string;
   /** Model per AI operation (cheapest that works; see docs/PLAN-M3.md D3). */
-  models: { intent: string; recovery: string; extraction: string };
+  models: { intent: string; recovery: string; extraction: string; agent: string };
+  /**
+   * The AI agent for questions the matcher can't settle (ADR 0006). Off by default: with it off, /api/ask runs exactly
+   * the pre-agent path (matcher, then the single-call findField/intent refinements). Turn it on with ADAP_AI_AGENT=on;
+   * the extension must be built with the same setting so it sends the page snapshot and history the agent reads.
+   */
+  agentEnabled: boolean;
+  /** Thinking effort for the agent loop (low | medium | high). */
+  agentEffort: "low" | "medium" | "high";
   rateLimitPerMinute: number;
 }
 
@@ -23,7 +31,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       intent: env.ADAP_MODEL_INTENT ?? env.ADAP_ASK_MODEL ?? "claude-haiku-5-5",
       recovery: env.ADAP_MODEL_RECOVERY ?? "claude-opus-5-5",
       extraction: env.ADAP_MODEL_EXTRACTION ?? "claude-haiku-5-5",
+      agent: env.ADAP_MODEL_AGENT ?? "claude-haiku-5-5",
     },
+    agentEnabled: /^(on|true|1|yes)$/i.test(env.ADAP_AI_AGENT ?? ""),
+    agentEffort: (["low", "medium", "high"] as const).find((e) => e === env.ADAP_AGENT_EFFORT) ?? "low",
     rateLimitPerMinute: Number(env.ADAP_RATE_LIMIT_PER_MIN ?? 120),
   };
 }

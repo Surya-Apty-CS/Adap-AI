@@ -3,9 +3,10 @@
  * and re-plans after every navigation so guidance continues from wherever the user goes.
  * Session state lives in chrome.storage.session (MV3 service workers are stopped when idle).
  */
-import type { Answer, AppContent, Workflow, WorkflowStep } from "@adap/shared";
+import type { Answer, AppContent, PageSnapshot, Workflow, WorkflowStep } from "@adap/shared";
 import { hashRoute, toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { FromBackground, GuideSession, PageUi, ToBackground, ToContent } from "./messages.js";
+import { AI_AGENT } from "./features.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
@@ -369,7 +370,11 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
       switch (msg.type) {
         case "ask": {
           const tab = await chrome.tabs.get(msg.tabId);
-          return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url }) });
+          // AI agent switched off (the default): ask exactly as before, with no page snapshot and no history.
+          if (!AI_AGENT) return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url }) });
+          // What the page shows, for the AI agent (best effort: a page without the content script just sends none).
+          const page = await Promise.race([toFrame<PageSnapshot | null>(msg.tabId, { type: "page:snapshot" }, 0), new Promise<null>((r) => setTimeout(() => r(null), 800))]);
+          return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url, ...(page ? { page } : {}), ...(msg.history?.length ? { history: msg.history } : {}) }) });
         }
         case "guide:start": return sendResponse({ ok: true, session: await start(msg.tabId, msg.processId, msg.showLabel) });
         case "guide:start-here":

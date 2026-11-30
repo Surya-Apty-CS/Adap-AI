@@ -467,3 +467,25 @@ export function resolvePageNavigation(pack: KnowledgePack, question: string, pag
   }
   return { ...base, label: name, pageOnly: true };
 }
+
+/**
+ * The navigation to one known page, chosen by someone else (the AI agent naming a page template). A record page
+ * ("/accounts/{id}") opens only when the current URL supplies the record; otherwise null. `opener`: the label of one
+ * of the page's "New …" buttons to point at once there.
+ */
+export function navigationToPage(pack: KnowledgePack, template: string, pageUrl?: string, opener?: string): Navigate | null {
+  const page = pack.pages.find((p) => p.template === template);
+  if (!page) return null;
+  const here = templateOf(pack, pageUrl);
+  const url = here === template ? (pageUrl ?? null) : buildUrl(pack, template, pageUrl);
+  if (!url) return null;
+  const edges = route(pack, here ?? pack.homeTemplate, template) ?? [];
+  const name = page.names[0] ?? pageTitle(pack, template);
+  const base = {
+    targetTemplate: template, targetTitle: name, url, alsoOn: [],
+    path: edges.map((e) => (e.kind === "choice" ? "pick a record" : e.inNavigation ? `${e.label} (navigation bar)` : e.label)),
+    ...(here ? { fromTitle: pageTitle(pack, here) } : {}),
+  };
+  const o = opener ? page.openers.find((x) => x.label.trim().toLowerCase() === opener.trim().toLowerCase()) : undefined;
+  return o ? { ...base, label: o.label, element: o.element } : { ...base, label: name, pageOnly: true };
+}

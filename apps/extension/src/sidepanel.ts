@@ -1,7 +1,8 @@
 /** Side panel: the chat. Shows the three-part answer and, during a guide, live progress. */
-import type { Answer, AppContent, Checklist, Navigate } from "@adap/shared";
+import type { Answer, AppContent, AskTurn, Checklist, Navigate } from "@adap/shared";
 import type { FromBackground, GuideSession, ToBackground } from "./messages.js";
 import { Speaker, speakable, VoiceInput, voiceCommand, voiceSupported, type VoiceCommand } from "./voice.js";
+import { AI_AGENT } from "./features.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = $("log"), guide = $("guide"), where = $("where"), checklistEl = $("checklist");
@@ -41,7 +42,7 @@ function renderAnswer(a: Answer): HTMLElement {
       ${a.canGuide && a.matched ? `<button class="primary" data-guide="${esc(a.matched.processId)}">Guide me</button>` : ""}
       ${a.alternatives.map((x) => `<button data-guide="${esc(x.processId)}">Guide me: ${esc(x.title)}</button>`).join("")}
     </div>
-    <div class="muted" style="font-size:11px;margin-top:6px">${a.answeredBy === "ai" ? "Explained by AI · steps from observed app behaviour" : "From this app's guide library"}</div>`);
+    <div class="muted" style="font-size:11px;margin-top:6px">${sourceNote(a)}</div>`);
   if (a.navigate) startNavigation(d, a.navigate, a.question);
   if (a.navigateChoices?.length) {
     // Several fields fit: one button each; the chosen one opens (or asks which record) like a direct answer.
@@ -179,14 +180,35 @@ function renderChecklist(): void {
   checklistEl.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); void showMe({ type: "docs:show", tabId, anchorLabel: b.dataset.show! }, b.dataset.show!); }));
 }
 
+/** Who decided this answer, as the user should read it. */
+function sourceNote(a: Answer): string {
+  if (a.answeredBy !== "ai") return "From this app's guide library";
+  // Without the agent, AI answers come from the single-call path: keep the label users already know.
+  if (!AI_AGENT) return "Explained by AI · steps from observed app behaviour";
+  return a.matched || a.navigate || a.navigateChoices?.length || a.docItems.length
+    ? "AI assistant chose this · steps from the app's discovered behaviour"
+    : "AI assistant · from what it knows about this app";
+}
+
+/** The last few questions and what their answers were about, sent with the next question (follow-ups). */
+let history: AskTurn[] = [];
+let historyTab = -1;
+const gist = (a: Answer) => {
+  const what = a.matched ? `guide: ${a.matched.title}` : a.navigate ? `opened ${a.navigate.label} on ${a.navigate.targetTitle}` : a.docItems[0] ? `${a.docItems[0].kind}: ${a.docItems[0].title}` : "";
+  return [what, a.explanation.text.replace(/\*\*/g, "")].filter(Boolean).join(" — ").slice(0, 400);
+};
+
 /** The last answer's bubble: what voice commands ("guide me", "show me") act on. */
 let lastAnswer: HTMLElement | null = null;
 
 async function ask(question: string, spoken = false): Promise<void> {
   bubble("q", esc(question));
   await refreshTab();
-  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question });
+  // History only feeds the AI agent: with the switch off the ask is exactly the pre-agent one.
+  if (AI_AGENT && historyTab !== tabId) { history = []; historyTab = tabId; } // a conversation belongs to one tab
+  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question, ...(AI_AGENT ? { history } : {}) });
   if (r?.ok && r.answer) {
+    if (AI_AGENT) history = [...history, { question: question.slice(0, 500), answer: gist(r.answer) }].slice(-3);
     lastAnswer = renderAnswer(r.answer);
     // Not while the user is already asking the next question: the microphone would hear the answer.
     if (spoken && !voice.listening) speakAnswer(r.answer);

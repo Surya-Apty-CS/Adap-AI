@@ -11,6 +11,7 @@ import { Balloon } from "./overlay.js";
 import { relabelInstruction } from "./relabel.js";
 import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
 import { hasUnsavedIn, startPageState, unsavedFields } from "./page-state.js";
+import { snapshotPage } from "./page-snapshot.js";
 import { areaNames, closePopups, holds, openContainers, openPopups, targetCover, windowTitle } from "./popups.js";
 
 let balloon: Balloon | null = null;
@@ -286,6 +287,11 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
       });
     })().then(sendResponse, () => sendResponse(null));
     return true; // answered asynchronously
+  }
+  else if (msg.type === "page:snapshot") {
+    if (window.top !== window) return; // the top frame answers (the background asks frame 0)
+    void popupSelectors().then((extra) => snapshotPage(extra)).then(sendResponse, () => sendResponse(null));
+    return true;
   }
   else if (msg.type === "page:dirty?") {
     const fields = unsavedFields();

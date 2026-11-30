@@ -1332,3 +1332,81 @@ The owner then asked for every balloon to look at its surroundings before placin
 - To bring speech back, set the switch to `true`: the setting reappears and the speech code (`Speaker`, `speakAnswer`) works as before.
 
 **Verification:** the side panel browser check (15 checks) shows the following. A spoken question is asked and its answer shown, nothing is read aloud, the setting is hidden, "guide me" still starts the guide, and Esc still stops listening. Unit tests 275/275 (the speech code's unit tests still pass, so it stays ready); typecheck clean.
+
+
+---
+
+## 2026-11-29 — AI agent for questions the matcher can't settle
+
+**Why:** a review of how answers were decided showed the AI barely helped:
+- The matcher answered first, then Claude was sometimes asked one narrow question ("which process id?" or "which field?"), chosen by English keyword regexes.
+- The AI never saw the live page, earlier turns, or the matcher's candidates.
+- Wrong field or page jumps skipped the AI entirely, and a low-confidence AI pick could still replace a high-confidence matcher answer.
+- The label "Explained by AI" appeared even when the AI had changed nothing.
+The owner asked for an agent instead: read the whole question with its context, call functions for what it needs (knowledge, the page's elements, routes between pages), then guide the user. ADR 0006 records the decision.
+
+**What:**
+- **Switch (off by default):** `ADAP_AI_AGENT=on` (also `true`, `1` or `yes`) turns the agent on. The server reads it in `config.ts` (`agentEnabled`), and the extension build fixes it into the bundles as the `__ADAP_AI_AGENT__` define, read in `apps/extension/src/features.ts`. Build the extension and run the server with the same setting. With the switch off, the working extension behaves exactly as before the agent:
+  - `/api/ask` runs the pre-agent path (matcher, then the `findField`/`intent` single calls), and `page`/`history` are accepted but ignored;
+  - the background sends only the question and page URL, with no page snapshot and no 800 ms wait, and the side panel keeps no history;
+  - the AI answer label stays "Explained by AI · steps from observed app behaviour".
+  The server test "the AI agent is off unless ADAP_AI_AGENT switches it on" covers this.
+  Everything below describes the behaviour with the switch on.
+- **When the agent runs** (`plannerSettled`, guide-core `agent.ts`): the matcher still answers first. Its answer stands when it found:
+  - a high-confidence process;
+  - document content;
+  - one field or page whose name explains more than half of the question's own words (request words like "where", "change", "take me" don't count; a tie goes to the agent). A conceptual question ("what goes in …", "can I …") answered with a jump doesn't count, unless it also asks where.
+  Anything else goes to the agent: nothing found, several close candidates, a weak guess, or a field that shares one word with a longer question ("rename a customer" → *Account*).
+- **The brief** (`agentBrief`), sent as the first message:
+  - the full question;
+  - the current page (name, template, purpose);
+  - the live page's tab title, headings, open windows and breadcrumb/selected tab;
+  - the last three turns of the conversation;
+  - the matcher's tentative result;
+  - the process catalog (with "discovered, not yet verified" marks), the pages that open directly, document titles and glossary terms.
+- **Functions** (`agentTools`), all pure, over the knowledge pack and the snapshot:
+  - `search_knowledge`: words and word starts, across processes, pages, fields, checklists, tips, rules and terms;
+  - `get_process`: steps, start page, route from here;
+  - `get_page`: fields, New buttons, processes starting there, links out;
+  - `find_route`;
+  - `read_current_page`: live controls, optionally filtered;
+  - `get_document`.
+- **The final call** `give_answer` takes one action: guide, go_to_field, go_to_page (optionally a New button), explain (optionally opening a checklist, tip or rule), clarify (2–4 choices), or not_supported. `answerFromAgent` checks every id, label and template against the pack, and refuses a record page the user isn't on. A refusal goes back to the agent as a tool error so it corrects itself. Steps, navigation, highlighting and record lookups come from the same planner code as deterministic answers; the agent never writes steps or selectors.
+- **The loop** (`AnthropicProvider.agent`): a manual Messages API tool loop.
+  - At most 6 model turns, with a "call give_answer now" note on the last one.
+  - A 20 s overall deadline, after which the matcher's answer is shown. Each call gets at most 8 s, and one retry only when both attempts still fit the time left.
+  - Prompt caching on the growing prefix.
+  - Usage is summed over turns, with cache reads and writes weighted for the cost log.
+  - Only the last turn's text is kept, and it replaces "couldn't match" only when the model finished normally (`end_turn`). It's never shown after a refusal, a cut-off, the turn limit or the deadline, which would show partial text or a preamble.
+  - The provider port gained a provider-neutral `agent` operation. `askAgent` (`apps/server/src/agent-answer.ts`) is shared by the server and the evaluation.
+- **Server** (`/api/ask`): accepts `page` (the snapshot; a malformed one is dropped) and `history` (up to 5 turns).
+  - With the switch on and an agent-capable provider, the older `intent`/`findField` calls no longer run: a settled answer stays deterministic and everything else goes to the agent.
+  - Any agent failure keeps the matcher's answer.
+  - The unused `apps/server/src/ai.ts` was removed.
+- **Extension (switch on):** `page-snapshot.ts` reads the top frame when a question is asked: headings, open windows (`openPopups`), breadcrumb and selected tab, and up to 200 visible controls by role and accessible name.
+  - Never values, never fields that look sensitive, nothing of ours.
+  - The background asks for it with an 800 ms cap, so a page without the content script sends no snapshot.
+  - The side panel keeps the last three turns per tab and sends them with each question.
+  - With the switch on, the answer label says who decided: "From this app's guide library", "AI assistant chose this · steps from the app's discovered behaviour", or "AI assistant · from what it knows about this app".
+- **Config:** `ADAP_MODEL_AGENT` (default Claude Haiku 5.5, kept by measurement) and `ADAP_AGENT_EFFORT` (default low).
+- **Evaluation:** `pnpm agent:eval --cases <file>` scores the matcher alone and the full path against expected outcomes (guide/field/page/doc/none/clarify). It reports what the agent fixed or broke, latency and cost, and simulates the live page from what discovery saw there.
+  - The demo app's cases are in `apps/server/eval/demo-crm.cases.json`.
+  - Tenant applications' cases live in the git-ignored `tenant-data/` folder.
+
+**Results (Claude Haiku 5.5, effort low):**
+- Demo app, 20 questions (synonyms, typos, descriptions instead of labels, a follow-up, unsupported asks, a vague one): matcher alone 9/20, with the agent **20/20**. The agent ran on 15, fixed 11 and broke none; it averaged 2.7 s (max 4.1 s) and cost $0.009 in total.
+- The first run found two things, both fixed:
+  - Settled field jumps that were wrong. That led to the explains-the-question rule.
+  - The agent choosing go_to_page while naming a field. The prompt now says go_to_field opens the page itself.
+- Slow API calls once took up to 100 s with retries, which is why the deadline exists.
+- The customer sandbox, 30 questions framed from what discovery found (its create processes, fields on its forms and record pages, its list pages, its document content, a follow-up, two unsupported asks): matcher alone 12/30, with the agent **29/30**. The agent ran on 21, fixed 17 and broke none; it averaged 3.2 s (max 5.4 s) and cost $0.018 in total. The cases live in `tenant-data/`, not the repo.
+  - The one miss was a matcher jump to a field that explained exactly half the question's words. A tie now goes to the agent, which picked the right field: **30/30**. The demo set and the matcher's correct answers were rechecked and are unchanged.
+
+**Alternatives considered:**
+- Keeping the single calls and adding context: rejected. The AI still couldn't look anything up or read the page, and the regex routing would stay.
+- Running the AI on every question: rejected. It's slower and costlier where the matcher is right, and the label would stop telling users whether a library guide or the AI decided.
+- A hosted agent runtime: rejected. The functions need the tenant's knowledge from our database and the browser's snapshot within one request, in a few seconds.
+- A round trip to the browser per live-page read: not needed yet. The snapshot sent with the question covers what the agent reads.
+- Sonnet/Opus as the agent model: not needed. Haiku scored 20/20 on the demo set; the evaluation can compare models with `--model`.
+
+**Verification:** unit tests for the functions, the brief, the final-answer checks and the settled rule (guide-core `agent.test.ts`, 16). Server tests with a scripted agent (5): whole question, page and history in the brief; an invalid field corrected after an error; settled questions not calling the agent; failure or no answer keeping the matcher's answer; a malformed snapshot dropped. Server tests with the switch off (2): the agent is never called, the pre-agent path answers, and the setting parses on/true/1/yes. Live evaluation as above. Typecheck clean, unit tests 323/323, e2e 33/33 with the switch off. The extension builds, with no zod in its bundles.

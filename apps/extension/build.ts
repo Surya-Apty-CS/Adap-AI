@@ -16,7 +16,9 @@ export const DIST = fileURLToPath(new URL("./dist/", import.meta.url));
 export async function buildExtension(extraOrigins: string[] = []): Promise<string> {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST, { recursive: true });
-  const common = { bundle: true, target: "chrome120", sourcemap: true, logLevel: "warning" as const };
+  // Feature switches (see src/features.ts): fixed into the bundles at build time.
+  const define = { __ADAP_AI_AGENT__: JSON.stringify(/^(on|true|1|yes)$/i.test(process.env.ADAP_AI_AGENT ?? "")) };
+  const common = { bundle: true, target: "chrome120", sourcemap: true, logLevel: "warning" as const, define };
   await Promise.all([
     build({ ...common, entryPoints: [`${EXT_DIR}src/background.ts`], outfile: `${DIST}background.js`, format: "esm" }),
     build({ ...common, entryPoints: [`${EXT_DIR}src/content.ts`], outfile: `${DIST}content.js`, format: "iife" }),

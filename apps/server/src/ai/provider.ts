@@ -10,9 +10,12 @@
  *   extractInputs     (3)     user text/voice → workflow field values
  *   findElement       (4)     natural-language element/page discovery
  *   findField         (now)   which known field a "take me to …" question means (closed candidate list) + a record name
+ *   agent             (now)   a tool-using loop for questions the matcher can't settle: the agent calls lookup
+ *                             functions (knowledge, live page, routes) and finishes with one final-tool call
  */
 import type { KnowledgePack } from "@adap/shared";
 
+/** inputTokens is billing-equivalent where caching applies: cache writes count 1.25x and cache reads 0.1x. */
 export interface Usage { model: string; inputTokens: number; outputTokens: number }
 
 export interface IntentInput { pack: KnowledgePack; question: string; pageTitle?: string }
@@ -22,11 +25,43 @@ export interface IntentOutput { processId: string | null; explanation: string; c
 export interface FindFieldInput { question: string; currentPage?: string; candidates: { id: string; label: string; where: string }[] }
 export interface FindFieldOutput { id: string | null; recordName: string | null; confidence: "high" | "medium" | "low" }
 
+/** A function the agent may call; `run` returns text for the model and throws on bad input (sent back as an error). */
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
+  run(input: unknown): string | Promise<string>;
+}
+export interface AgentInput {
+  system: string;
+  /** First user message: the question with its context. */
+  brief: string;
+  tools: AgentToolSpec[];
+  /** The tool that ends the loop: `accept` returns null when the input is final, or an error to send back. */
+  final: Omit<AgentToolSpec, "run"> & { accept(input: unknown): string | null };
+  /** Model turns at most (each turn may call several tools). */
+  maxTurns: number;
+  /** Wall-clock budget for the whole loop (ms): the user is waiting in the side panel. */
+  deadlineMs: number;
+}
+export interface AgentTraceStep { tool: string; input: unknown; ok: boolean; result?: string }
+export interface AgentOutput {
+  /** The accepted final-tool input, or null when the agent stopped without one. */
+  final: unknown | null;
+  /** The text of the model's last turn (earlier turns' preambles are dropped). */
+  text: string;
+  trace: AgentTraceStep[];
+  turns: number;
+  stop: string;
+}
+
 export interface AiProvider {
   readonly name: string;
   intent(input: IntentInput): Promise<{ result: IntentOutput | null; usage: Usage }>;
   /** Optional: providers without it simply leave field questions to the deterministic matcher. */
   findField?(input: FindFieldInput): Promise<{ result: FindFieldOutput | null; usage: Usage }>;
+  /** Optional: providers without it keep the single-call intent/findField path. */
+  agent?(input: AgentInput): Promise<{ result: AgentOutput | null; usage: Usage }>;
 }
 
 /** Wraps a provider: measures latency and reports usage/cost to a sink (the ai_calls table). */
@@ -49,5 +84,6 @@ export function withUsageLogging(
     name: p.name,
     intent: logged("intent", (i: IntentInput) => p.intent(i)),
     ...(p.findField ? { findField: logged("findField", (i: FindFieldInput) => p.findField!(i)) } : {}),
+    ...(p.agent ? { agent: logged("agent", (i: AgentInput) => p.agent!(i)) } : {}),
   };
 }

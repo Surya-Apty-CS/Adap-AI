@@ -2,11 +2,13 @@
  * Claude adapter for the AiProvider port (Anthropic API; needs ANTHROPIC_API_KEY from console.anthropic.com).
  * intent: picks a process (or none) and writes a short explanation. It never writes steps; those come
  * from the planner, so guidance stays grounded in observed behaviour.
+ * agent: a manual tool-use loop (Messages API) over functions the server supplies; it ends when the model calls
+ * the final tool with an input the server accepts, or after maxTurns.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import type { AiProvider, FindFieldInput, FindFieldOutput, IntentInput, IntentOutput, Usage } from "./provider.js";
+import type { AgentInput, AgentOutput, AgentTraceStep, AiProvider, FindFieldInput, FindFieldOutput, IntentInput, IntentOutput, Usage } from "./provider.js";
 
 const IntentSchema = z.object({
   processId: z.string().nullable(),
@@ -38,8 +40,66 @@ Never invent ids.`;
 export class AnthropicProvider implements AiProvider {
   readonly name = "anthropic";
   private client: Anthropic;
-  constructor(apiKey: string, private models: { intent: string }) {
+  constructor(apiKey: string, private models: { intent: string; agent?: string }, private agentEffort: "low" | "medium" | "high" = "low") {
     this.client = new Anthropic({ apiKey });
+  }
+
+  async agent(input: AgentInput): Promise<{ result: AgentOutput | null; usage: Usage }> {
+    const model = this.models.agent ?? this.models.intent;
+    const tools: Anthropic.Tool[] = [...input.tools, input.final].map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+    const messages: Anthropic.MessageParam[] = [{ role: "user", content: input.brief }];
+    // Cache reads cost a tenth and writes 1.25x of normal input: counted that way so the cost log stays right.
+    const usage: Usage = { model, inputTokens: 0, outputTokens: 0 };
+    const trace: AgentTraceStep[] = [];
+    let text = "";
+    let stop = "";
+    const deadline = Date.now() + input.deadlineMs;
+    for (let turn = 1; turn <= input.maxTurns; turn++) {
+      const left = deadline - Date.now();
+      if (left < 1500) return { result: { final: null, text, trace, turns: turn - 1, stop: "deadline" }, usage };
+      // Per attempt 8 s; one retry only when both attempts (and the SDK's short backoff) still fit the deadline.
+      const timeout = Math.min(8_000, left - 500);
+      const msg = await this.client.messages.create({
+        model, max_tokens: 4096, system: input.system, tools, messages,
+        cache_control: { type: "ephemeral" }, // the brief and earlier turns repeat on every turn of the loop
+        output_config: { effort: this.agentEffort },
+      }, { timeout, maxRetries: left - 500 >= 2 * timeout + 1_000 ? 1 : 0 });
+      const u = msg.usage;
+      usage.inputTokens += Math.round(u.input_tokens + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1);
+      usage.outputTokens += u.output_tokens;
+      stop = msg.stop_reason ?? "";
+      // Only the latest turn's words: earlier ones are preambles to tool calls ("Let me search for that.").
+      text = msg.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");
+      if (msg.stop_reason !== "tool_use") return { result: { final: null, text, trace, turns: turn, stop }, usage };
+      messages.push({ role: "assistant", content: msg.content });
+      const results: Array<Anthropic.ToolResultBlockParam | Anthropic.TextBlockParam> = [];
+      let final: unknown = null;
+      for (const b of msg.content) {
+        if (b.type !== "tool_use") continue;
+        if (b.name === input.final.name) {
+          const err = input.final.accept(b.input);
+          trace.push({ tool: b.name, input: b.input, ok: err === null, ...(err ? { result: err } : {}) });
+          if (err === null) final = b.input;
+          results.push({ type: "tool_result", tool_use_id: b.id, content: err ?? "Delivered to the user.", ...(err ? { is_error: true } : {}) });
+          continue;
+        }
+        const tool = input.tools.find((t) => t.name === b.name);
+        try {
+          if (!tool) throw new Error(`No function named ${b.name}.`);
+          const r = await tool.run(b.input);
+          trace.push({ tool: b.name, input: b.input, ok: true, result: r.slice(0, 2000) });
+          results.push({ type: "tool_result", tool_use_id: b.id, content: r });
+        } catch (e) {
+          const m = e instanceof Error ? e.message : String(e);
+          trace.push({ tool: b.name, input: b.input, ok: false, result: m });
+          results.push({ type: "tool_result", tool_use_id: b.id, content: m, is_error: true });
+        }
+      }
+      if (final !== null) return { result: { final, text, trace, turns: turn, stop }, usage };
+      if (turn === input.maxTurns - 1) results.push({ type: "text", text: `That was the last lookup. Call ${input.final.name} now with what you know.` });
+      messages.push({ role: "user", content: results });
+    }
+    return { result: { final: null, text, trace, turns: input.maxTurns, stop: "max_turns" }, usage };
   }
 
   async intent(input: IntentInput): Promise<{ result: IntentOutput | null; usage: Usage }> {

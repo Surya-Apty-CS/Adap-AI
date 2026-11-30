@@ -14,6 +14,7 @@
     "server": "tsx --env-file-if-exists=.env apps/server/src/server.ts",
     "ext:build": "tsx --env-file-if-exists=.env apps/extension/build.ts",
     "db": "tsx --env-file-if-exists=.env apps/server/src/cli/db.ts",
+    "agent:eval": "tsx --env-file-if-exists=.env apps/server/src/cli/agent-eval.ts",
     "stories": "tsx --env-file-if-exists=.env apps/discovery/src/cli/stories.ts",
     "app:login": "tsx --env-file-if-exists=.env apps/discovery/src/cli/login.ts"
   },

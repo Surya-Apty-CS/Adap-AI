@@ -1,8 +1,9 @@
 /** Message contracts between side panel, background service worker and content scripts. */
-import type { Answer, AppContent, Workflow, WorkflowStep } from "@adap/shared";
+import type { Answer, AppContent, AskTurn, Workflow, WorkflowStep } from "@adap/shared";
 
 export type ToBackground =
-  | { type: "ask"; tabId: number; question: string }
+  /** history: the last few turns in the side panel, so the AI can follow up ("and how do I save it?"). */
+  | { type: "ask"; tabId: number; question: string; history?: AskTurn[] }
   | { type: "guide:start"; tabId: number; processId: string; showLabel?: string }
   /** From a page balloon ("Guide me: …"): start a guide in the sender's tab. */
   | { type: "guide:start-here"; processId: string }
@@ -36,6 +37,8 @@ export interface PageUi { windows: string[]; shown: string[] }
 export type ToContent =
   /** Look for a record by name/number on this list page (scan, then the list's search box) and open it. */
   | { type: "docs:find-record"; name: string; object: string; label: string }
+  /** What the page shows (headings, open windows, visible controls; labels only) for the AI agent. Answers PageSnapshot. */
+  | { type: "page:snapshot" }
   /** Is there unsaved input on this page? Answer { dirty, fields }. */
   | { type: "page:dirty?" }
   /** Unsaved input: ask before leaving; "Leave" sends nav:confirmed with this request. */

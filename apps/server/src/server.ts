@@ -14,9 +14,10 @@ import http from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, relatedProcesses, templateOf, writtenSteps } from "@adap/guide-core";
+import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, plannerSettled, relatedProcesses, templateOf, writtenSteps } from "@adap/guide-core";
 import { connect, migrate, Store, type Db } from "@adap/persistence";
-import type { Answer, AppContent } from "@adap/shared";
+import { AskTurn, PageSnapshot, type Answer, type AppContent } from "@adap/shared";
+import { askAgent } from "./agent-answer.js";
 import { AnthropicProvider } from "./ai/anthropic.js";
 import { withUsageLogging, type AiProvider } from "./ai/provider.js";
 import { costUsd, loadConfig } from "./config.js";
@@ -28,7 +29,14 @@ const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 export interface AnswerServer { url: string; close(): Promise<void> }
 
 const MAX_BODY = 64 * 1024;
-const AskBody = z.object({ question: z.string().trim().min(1).max(500), pageUrl: z.string().max(2048).optional() });
+const AskBody = z.object({
+  question: z.string().trim().min(1).max(500),
+  pageUrl: z.string().max(2048).optional(),
+  /** What the user's page shows (labels only), for the AI agent. A malformed snapshot is dropped, not an error. */
+  page: PageSnapshot.optional().catch(undefined),
+  /** The last few turns of the conversation in the side panel, for follow-up questions. */
+  history: z.array(AskTurn).max(5).optional().catch(undefined),
+});
 const PlanBody = z.object({
   processId: z.string().max(300),
   pageUrl: z.string().max(2048).optional(),
@@ -47,8 +55,13 @@ class HttpError extends Error { constructor(readonly status: number, msg: string
 
 export async function startAnswerServer(opts: {
   port?: number; outDir?: string; ai?: AiProvider | null; databaseUrl?: string; store?: Store;
+  /** Overrides ADAP_AI_AGENT (tests). */
+  aiAgent?: boolean;
 } = {}): Promise<AnswerServer> {
   const cfg = loadConfig();
+  // The AI agent runs only when switched on; otherwise a provider's `agent` is ignored and answers come from the
+  // pre-agent path, so the working extension behaves as before.
+  const agentOn = opts.aiAgent ?? cfg.agentEnabled;
   const databaseUrl = opts.databaseUrl ?? (opts.outDir ? "" : cfg.databaseUrl);
 
   // ---------------------------------------------------------------- wiring
@@ -62,7 +75,7 @@ export async function startAnswerServer(opts: {
   const source: KnowledgeSource = store ? new DbKnowledgeSource(store) : new FileKnowledgeSource(resolve(opts.outDir ?? cfg.outputDir));
   const auth: AuthProvider = store ? new ApiKeyAuth(store) : new LocalDevAuth();
   const limiter = new RateLimiter(cfg.rateLimitPerMinute);
-  const ai: AiProvider | null = opts.ai !== undefined ? opts.ai : cfg.anthropicApiKey ? new AnthropicProvider(cfg.anthropicApiKey, cfg.models) : null;
+  const ai: AiProvider | null = opts.ai !== undefined ? opts.ai : cfg.anthropicApiKey ? new AnthropicProvider(cfg.anthropicApiKey, cfg.models, cfg.agentEffort) : null;
   /** Per-request wrapper so usage/cost is logged against the right tenant. */
   const aiFor = (tenantId: string): AiProvider | null => ai && withUsageLogging(ai, async (op, u, ms, ok, error) => {
     const c = costUsd(u.model, u.inputTokens, u.outputTokens);
@@ -119,7 +132,7 @@ export async function startAnswerServer(opts: {
       const body = await readJson(req);
 
       if (url.pathname === "/api/ask") {
-        const { question, pageUrl } = parse(AskBody, body);
+        const { question, pageUrl, page: snapshot, history } = parse(AskBody, body);
         const hit = await packFor(source, principal.tenantId, pageUrl);
         if (!hit) {
           const a: Answer = { question, appId: null, matched: null, explanation: { text: "This page isn't part of an application I have guides for yet.", source: "none" }, steps: [], canGuide: false, alternatives: [], answeredBy: "deterministic", docItems: [] };
@@ -149,13 +162,28 @@ export async function startAnswerServer(opts: {
             return false;
           }
         };
+        // The matcher couldn't settle it (nothing found, several close candidates, a weak guess): the AI agent reads
+        // the whole question with its context, looks things up through functions, and decides. Its decision is
+        // checked against the knowledge and turned into steps/navigation by the planner; on any failure the
+        // matcher's answer stands.
+        const agent = agentOn ? tenantAi?.agent : undefined;
+        if (tenantAi && agent && !plannerSettled(answer)) {
+          try {
+            const r = await askAgent({ ...tenantAi, agent }, { pack, question, pageUrl, page: snapshot, history, draft: answer });
+            if (r.answer) answer = r.answer;
+          } catch (e) {
+            console.warn(`AI agent failed, using deterministic answer: ${(e as Error).message}`);
+          }
+        }
         const nothingFound = () => !answer.navigate && !answer.matched && !answer.docItems.length;
         // Field first: the matcher offered choices, or a "where is / open / take me to / show me" question found nothing.
         const wherePhrased = /\b(where|open|take me|show me|go to|find|locate|highlight)\b/i.test(question);
         // A guide matched only weakly ("deal" → "Create an opportunity") doesn't stop a "where is" question finding the field.
         const weakProcess = !!answer.matched && answer.matched.confidence !== "high";
         const fieldFirst = !!answer.navigateChoices?.length || (wherePhrased && !answer.navigate && !answer.docItems.length && (!answer.matched || weakProcess));
-        const settled = fieldFirst ? await tryField() : false;
+        // With an agent, the older single-call paths don't run: a settled matcher answer stands as is (fast, and the
+        // label "from the guide library" stays true), and everything else went to the agent above.
+        const settled = !!agent || (fieldFirst ? await tryField() : false);
         // Process intent: AI only refines process answers; document-sourced answers (checklists, tips, rules) and
         // navigation answers stay as written.
         if (tenantAi && !settled && !answer.navigate && !answer.navigateChoices?.length && !(answer.docItems.length && !answer.matched)) {
