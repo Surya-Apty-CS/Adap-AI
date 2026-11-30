@@ -1410,3 +1410,32 @@ The owner asked for an agent instead: read the whole question with its context, 
 - Sonnet/Opus as the agent model: not needed. Haiku scored 20/20 on the demo set; the evaluation can compare models with `--model`.
 
 **Verification:** unit tests for the functions, the brief, the final-answer checks and the settled rule (guide-core `agent.test.ts`, 16). Server tests with a scripted agent (5): whole question, page and history in the brief; an invalid field corrected after an error; settled questions not calling the agent; failure or no answer keeping the matcher's answer; a malformed snapshot dropped. Server tests with the switch off (2): the agent is never called, the pre-agent path answers, and the setting parses on/true/1/yes. Live evaluation as above. Typecheck clean, unit tests 323/323, e2e 33/33 with the switch off. The extension builds, with no zod in its bundles.
+
+
+---
+
+## 2026-11-29 — Starting a guide partway through on the same page
+
+**Why:** a user already partway through a process (the form open, some fields filled) asked for that process and was sent back to step 1. The planner resumed by page only: on a page with several steps, or a process that runs in a dialog on any page, it always started at that page's first step. The modal-closing change made it worse: the first step ("Click +") was hidden by the form the user was filling in, so that form was closed. The owner chose: keep the user's form open, resume from the open window, skip filled fields only when resuming, fall back to what's on screen for menus, and ask in a balloon when a window name matches only loosely.
+
+**What:**
+- **The page reports what it shows** (`page:ui-state`, content script, top frame): the titles of the open windows (`windowTitle`: accessible name, else labelled-by text, else first heading) and which of the guide's steps on this page have their element inside an open window or menu (`openContainers`: windows plus `[role=menu]`). Only steps inside something the user opened count; a field lying on the page proves nothing.
+- **The planner decides** (`uiResume` in `plan.ts`, `ui` on `POST /api/plan`), so the side panel's steps and the balloons agree:
+  1. the step the user picked when asked (`ui.startAt`), if it's on the current page;
+  2. the earliest step on the current page whose recorded screen area (`target.area`) surely names an open window: every word is in the title, and a one-word area starts it ("Task details");
+  3. a one-word area elsewhere in a title ("Delete task?") is only a maybe: the plan starts at the beginning and returns `resumeChoices`, and the extension asks on the page (below);
+  4. else an open menu: the first step with no area of its own whose element is inside an open window or menu, right after the click that opens it (that click no longer on screen);
+  5. else from the start.
+  Only steps on the page the user is on (or "*") are passed over, never a step of another page. A step with an area found in another window is a look-alike ("Save" in an unrelated dialog) and doesn't count.
+- **Asking where to start** (owner's choice for loose matches): a balloon on the window, "Continue: <step>" buttons plus "Start from the beginning". Nothing is closed while it waits. The pick re-plans with `ui.startAt`. Moving to another page instead drops the question.
+- **Background `start()`**: plan, ask the page, re-plan with the report. Steps passed over go into the session's completed list, so a later re-plan doesn't bring them back.
+- **Closing windows**: a window holding one of the guide's steps on this page is kept when that step has no area or its area surely names the window, so the form the user is filling in is never closed by Guide me.
+- **Filled fields** (owner's choice: only when resuming): after a resume or a pick, fill and choose steps of the current page are passed over when filled. Not selects (a default isn't the user's choice), not processes that edit a record (edit, update, change, modify, rename, correct, adjust, assign, reassign, set, close, mark, move, convert, transfer). A fresh start shows every field, including app defaults.
+- One label index of the page is built for all steps, not one per step.
+
+**Verification:** planner unit tests (sure and loose window matches, choices, the pick, menus after their opener, look-alikes in other windows, re-plan with passed steps, other page, skip rules); popup helper tests (titles, menus vs plain lists, name matching); extension e2e 23/23, including the open New Contact form with First Name filled (starts at Last Name, the form stays open) and the "where do you want to start?" balloon (the pick is where it starts). Code review: approved after one round of fixes.
+
+**Alternatives considered:**
+- Deciding in the extension alone (probe the remaining steps, start at the furthest found): rejected. The panel's step list and the balloons would disagree, and "furthest" picks a visible Save.
+- Step preconditions written into each story: rejected for now. Authoring effort for every story; the recorded screen areas already say which window a step is in.
+- Asking every time: rejected. One extra click on every start; the question is only asked when the window name matches loosely.
