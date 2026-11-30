@@ -27,7 +27,6 @@ call functions for whatever it needs (knowledge, the page's elements, routes bet
 - **Loop:** a manual Messages API tool loop in the server's Claude adapter: at most 6 model turns, a nudge to answer
   on the last one, prompt caching on the growing prefix, a 20 s overall deadline (8 s per call, a retry only when it
   fits). Any failure keeps the matcher's answer.
-- **Rollout:** behind `ADAP_AI_AGENT`, off by default, for both the server and the extension build. With it off, the pre-agent path runs unchanged: no page snapshot, no history, and the same answer labels.
 - **Model:** configurable (`ADAP_MODEL_AGENT`, `ADAP_AGENT_EFFORT`), chosen by measurement with `pnpm agent:eval`.
 
 ## Alternatives
@@ -41,6 +40,6 @@ call functions for whatever it needs (knowledge, the page's elements, routes bet
   reads today with no extra latency; per-call round trips can be added if it needs more (scrolling, other frames).
 
 ## Consequences
-The old `intent`/`findField` path runs when the switch is off or the provider has no `agent`. A second mid-flight request type is not
+The old `intent`/`findField` path stays only for providers without `agent`. A second mid-flight request type is not
 needed. Questions on other pages than the current one rely on discovery's stored fields, not the live page.
 Evaluation case files for tenant applications live in the git-ignored `tenant-data/` folder.

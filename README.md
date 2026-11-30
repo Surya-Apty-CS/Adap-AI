@@ -23,7 +23,7 @@ pnpm typecheck
 pnpm demo              # terminal 1: demo CRM at http://localhost:4310
 pnpm discover          # once: learns the app and writes output/app_demo-crm/latest/knowledge.json
 pnpm server            # terminal 2: answer server at http://localhost:4500
-pnpm ext:build         # then chrome://extensions → Developer mode → Load unpacked → apps/extension/dist
+pnpm ext:build         # "local" tenant (localhost); then chrome://extensions → Developer mode → Load unpacked → apps/extension/dist
 ```
 Open http://localhost:4500 to check the answer server (it lists the apps and guides it has loaded). After pulling code changes, restart `pnpm demo`: `pnpm discover` reuses a demo app that's already running.
 
@@ -39,7 +39,8 @@ pnpm db app-config get <tenant> <appId> --out tenant-data/<tenant>/<app>.config.
 pnpm app:login --tenant <tenant> --app <appId>                # visible browser: log in yourself, press Enter
 pnpm discover  --tenant <tenant> --app <appId> [--resume]     # --resume continues after a sandbox logout
 pnpm knowledge --tenant <tenant> --app <appId> [--content-only]
-pnpm ext:build --tenant <tenant>[,<tenant>]                   # extension runs on those tenants' app origins
+pnpm ext:build --tenant <tenant>                              # extension works only on that tenant's app URLs (packages/shared/src/tenants.ts)
+pnpm db tenants sync [<tenant>]                               # copy the tenant config in code to the database (overwrites each app's name, origin, environment)
 ```
 The config schema is `DiscoveryConfig` in `packages/shared/src/app-config.ts`. Keep local copies of tenant files in `tenant-data/` (git-ignored).
 

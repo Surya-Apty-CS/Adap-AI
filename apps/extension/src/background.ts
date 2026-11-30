@@ -6,7 +6,7 @@
 import type { Answer, AppContent, PageSnapshot, Workflow, WorkflowStep } from "@adap/shared";
 import { hashRoute, toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { FromBackground, GuideSession, PageUi, ToBackground, ToContent } from "./messages.js";
-import { AI_AGENT } from "./features.js";
+import { NOT_ALLOWED, panelRequestAllowed, startSiteGate } from "./site-gate.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
@@ -367,11 +367,12 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
   const tabId = ("tabId" in msg && msg.tabId) || sender.tab?.id;
   void (async () => {
     try {
+      // From the side panel about a tab outside the tenant's applications: refuse (the panel shouldn't be open there).
+      if (!(await panelRequestAllowed(msg, sender, async (id) => (await chrome.tabs.get(id)).url)))
+        return sendResponse({ ok: false, error: NOT_ALLOWED });
       switch (msg.type) {
         case "ask": {
           const tab = await chrome.tabs.get(msg.tabId);
-          // AI agent switched off (the default): ask exactly as before, with no page snapshot and no history.
-          if (!AI_AGENT) return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url }) });
           // What the page shows, for the AI agent (best effort: a page without the content script just sends none).
           const page = await Promise.race([toFrame<PageSnapshot | null>(msg.tabId, { type: "page:snapshot" }, 0), new Promise<null>((r) => setTimeout(() => r(null), 800))]);
           return sendResponse({ ok: true, answer: await api<Answer>("/api/ask", { question: msg.question, pageUrl: tab.url, ...(page ? { page } : {}), ...(msg.history?.length ? { history: msg.history } : {}) }) });
@@ -445,8 +446,9 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
   return true; // async response
 });
 
-// Open the side panel when the toolbar icon is clicked.
+// Open the side panel when the toolbar icon is clicked: only on the tenant's applications (elsewhere the button is off).
 void chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+startSiteGate();
 
 // Test hook (used by the Playwright e2e test through the service worker).
 (globalThis as unknown as { __adapTest: unknown }).__adapTest = {

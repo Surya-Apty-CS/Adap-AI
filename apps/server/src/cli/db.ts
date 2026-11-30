@@ -10,15 +10,20 @@
  *   app-config list <tenantId>                apps configured for a tenant
  *   app-config get <tenantId> <appId> [--out file.json]   print or export an app's config
  *   app-config set <tenantId> --file file.json            validate and store an app's config
+ *   tenants sync [tenantId]                   write the tenant config in code (packages/shared/src/tenants.ts) to the
+ *                                             database: tenants and their applications (id, name, origin, environment)
  *
- * Application information (URLs, login patterns, scope, scenarios, customer document content) lives in
- * the database, never in the repository. Edit it as a local JSON file (keep it outside git, e.g.
- * tenant-data/, which is git-ignored) and store it with app-config set.
+ * Tenants and their application URLs are kept in code (packages/shared/src/tenants.ts: the extension is built per
+ * tenant from it) and in the database; `tenants sync` copies the code config there. Everything else about an
+ * application (login patterns, scope, scenarios, customer document content) lives only in the database. Edit it
+ * as a local JSON file (keep it outside git, e.g. tenant-data/, which is git-ignored) and store it with
+ * app-config set.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { connect, migrate, Store } from "@adap/persistence";
 import { KnowledgePack } from "@adap/shared";
+import { TENANTS } from "@adap/shared/tenants";
 
 const [cmd, ...args] = process.argv.slice(2);
 const url = process.env.DATABASE_URL;
@@ -118,8 +123,21 @@ try {
       } else throw new Error("Usage: pnpm db app-config list|get|set …");
       break;
     }
+    case "tenants": {
+      if (args[0] !== "sync") throw new Error("Usage: pnpm db tenants sync [tenantId]");
+      const only = args[1];
+      const list = only ? TENANTS.filter((t) => t.id === only) : TENANTS;
+      if (!list.length) throw new Error(`Tenant "${only}" isn't in packages/shared/src/tenants.ts.`);
+      await migrate(db);
+      for (const t of list) {
+        await store.tenants.create(t.id, t.name); // kept as is when it already exists
+        for (const a of t.apps) await store.applications.upsert(t.id, { id: a.id, name: a.name, origin: new URL(a.urls[0]!).origin, environment: a.environment });
+        console.log(`${t.id}: ${t.apps.map((a) => `${a.id} (${new URL(a.urls[0]!).origin})`).join(", ") || "no applications"}`);
+      }
+      break;
+    }
     default:
-      console.log("Commands: migrate | create-tenant <id> <name> | create-key <tenantId> [label] | revoke-key <tenantId> <keyId> | import <tenantId> <appId> [environment] | delete-app <tenantId> <appId> --yes | status [tenantId] | app-config list|get|set …");
+      console.log("Commands: migrate | create-tenant <id> <name> | create-key <tenantId> [label] | revoke-key <tenantId> <keyId> | import <tenantId> <appId> [environment] | delete-app <tenantId> <appId> --yes | status [tenantId] | app-config list|get|set … | tenants sync [tenantId]");
   }
 } catch (e) {
   console.error((e as Error).message);

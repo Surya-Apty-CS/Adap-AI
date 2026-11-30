@@ -55,13 +55,8 @@ class HttpError extends Error { constructor(readonly status: number, msg: string
 
 export async function startAnswerServer(opts: {
   port?: number; outDir?: string; ai?: AiProvider | null; databaseUrl?: string; store?: Store;
-  /** Overrides ADAP_AI_AGENT (tests). */
-  aiAgent?: boolean;
 } = {}): Promise<AnswerServer> {
   const cfg = loadConfig();
-  // The AI agent runs only when switched on; otherwise a provider's `agent` is ignored and answers come from the
-  // pre-agent path, so the working extension behaves as before.
-  const agentOn = opts.aiAgent ?? cfg.agentEnabled;
   const databaseUrl = opts.databaseUrl ?? (opts.outDir ? "" : cfg.databaseUrl);
 
   // ---------------------------------------------------------------- wiring
@@ -166,7 +161,7 @@ export async function startAnswerServer(opts: {
         // the whole question with its context, looks things up through functions, and decides. Its decision is
         // checked against the knowledge and turned into steps/navigation by the planner; on any failure the
         // matcher's answer stands.
-        const agent = agentOn ? tenantAi?.agent : undefined;
+        const agent = tenantAi?.agent;
         if (tenantAi && agent && !plannerSettled(answer)) {
           try {
             const r = await askAgent({ ...tenantAi, agent }, { pack, question, pageUrl, page: snapshot, history, draft: answer });

@@ -127,7 +127,7 @@ describe("AI agent for questions the matcher can't settle (functions + checked f
     const out = mkdtempSync(join(tmpdir(), "adap-srv-agent-"));
     mkdirSync(join(out, "app_demo-crm", "latest"), { recursive: true });
     cpSync(fixture, join(out, "app_demo-crm", "latest", "knowledge.json"));
-    srv = await startAnswerServer({ port: 4507, outDir: out, ai: fake, aiAgent: true });
+    srv = await startAnswerServer({ port: 4507, outDir: out, ai: fake });
   });
   afterAll(() => srv?.close());
   const ask = (body: Record<string, unknown>) =>
@@ -169,43 +169,5 @@ describe("AI agent for questions the matcher can't settle (functions + checked f
     const a = await ask({ question: "how do I get my money back from a vendor", page: { controls: "nope" } });
     expect(a.answeredBy).toBe("ai");
     expect(calls.at(-1)!.brief).toContain("Live page: not available");
-  });
-});
-
-describe("the AI agent is off unless ADAP_AI_AGENT switches it on", () => {
-  let srv: AnswerServer;
-  let agentCalls = 0;
-  let intentCalls = 0;
-  /** A provider that has an agent: with the switch off, only the pre-agent single calls may run. */
-  const fake = {
-    name: "fake",
-    intent: async () => { intentCalls++; return { result: null, usage: { model: "fake", inputTokens: 1, outputTokens: 1 } }; },
-    agent: async () => { agentCalls++; throw new Error("the agent must not run while switched off"); },
-  };
-  beforeAll(async () => {
-    const out = mkdtempSync(join(tmpdir(), "adap-srv-agent-off-"));
-    mkdirSync(join(out, "app_demo-crm", "latest"), { recursive: true });
-    cpSync(fixture, join(out, "app_demo-crm", "latest", "knowledge.json"));
-    srv = await startAnswerServer({ port: 4508, outDir: out, ai: fake, aiAgent: false });
-  });
-  afterAll(() => srv?.close());
-
-  it("an unsettled question takes the pre-agent path, and the page snapshot and history are ignored", async () => {
-    const r = await fetch(`${srv.url}/api/ask`, { method: "POST", body: JSON.stringify({
-      pageUrl: "http://localhost:4310/accounts", question: "how do I get my money back from a vendor",
-      history: [{ question: "where are accounts", answer: "opened Accounts" }],
-      page: { title: "Accounts", headings: ["Accounts"], windows: [], context: [], controls: [] },
-    }) }).then((x) => x.json());
-    expect(agentCalls).toBe(0);
-    expect(intentCalls).toBeGreaterThan(0);
-    expect(r.answeredBy).toBe("deterministic");
-  });
-
-  it("the switch reads ADAP_AI_AGENT, off unless set to on/true/1/yes", async () => {
-    const { loadConfig } = await import("../src/config.js");
-    expect(loadConfig({}).agentEnabled).toBe(false);
-    expect(loadConfig({ ADAP_AI_AGENT: "off" }).agentEnabled).toBe(false);
-    expect(loadConfig({ ADAP_AI_AGENT: "on" }).agentEnabled).toBe(true);
-    expect(loadConfig({ ADAP_AI_AGENT: "TRUE" }).agentEnabled).toBe(true);
   });
 });

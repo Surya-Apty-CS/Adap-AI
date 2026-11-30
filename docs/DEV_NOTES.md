@@ -1346,12 +1346,6 @@ The owner then asked for every balloon to look at its surroundings before placin
 The owner asked for an agent instead: read the whole question with its context, call functions for what it needs (knowledge, the page's elements, routes between pages), then guide the user. ADR 0006 records the decision.
 
 **What:**
-- **Switch (off by default):** `ADAP_AI_AGENT=on` (also `true`, `1` or `yes`) turns the agent on. The server reads it in `config.ts` (`agentEnabled`), and the extension build fixes it into the bundles as the `__ADAP_AI_AGENT__` define, read in `apps/extension/src/features.ts`. Build the extension and run the server with the same setting. With the switch off, the working extension behaves exactly as before the agent:
-  - `/api/ask` runs the pre-agent path (matcher, then the `findField`/`intent` single calls), and `page`/`history` are accepted but ignored;
-  - the background sends only the question and page URL, with no page snapshot and no 800 ms wait, and the side panel keeps no history;
-  - the AI answer label stays "Explained by AI · steps from observed app behaviour".
-  The server test "the AI agent is off unless ADAP_AI_AGENT switches it on" covers this.
-  Everything below describes the behaviour with the switch on.
 - **When the agent runs** (`plannerSettled`, guide-core `agent.ts`): the matcher still answers first. Its answer stands when it found:
   - a high-confidence process;
   - document content;
@@ -1380,14 +1374,14 @@ The owner asked for an agent instead: read the whole question with its context, 
   - Only the last turn's text is kept, and it replaces "couldn't match" only when the model finished normally (`end_turn`). It's never shown after a refusal, a cut-off, the turn limit or the deadline, which would show partial text or a preamble.
   - The provider port gained a provider-neutral `agent` operation. `askAgent` (`apps/server/src/agent-answer.ts`) is shared by the server and the evaluation.
 - **Server** (`/api/ask`): accepts `page` (the snapshot; a malformed one is dropped) and `history` (up to 5 turns).
-  - With the switch on and an agent-capable provider, the older `intent`/`findField` calls no longer run: a settled answer stays deterministic and everything else goes to the agent.
+  - With an agent-capable provider, the older `intent`/`findField` calls no longer run: a settled answer stays deterministic and everything else goes to the agent.
   - Any agent failure keeps the matcher's answer.
   - The unused `apps/server/src/ai.ts` was removed.
-- **Extension (switch on):** `page-snapshot.ts` reads the top frame when a question is asked: headings, open windows (`openPopups`), breadcrumb and selected tab, and up to 200 visible controls by role and accessible name.
+- **Extension:** `page-snapshot.ts` reads the top frame when a question is asked: headings, open windows (`openPopups`), breadcrumb and selected tab, and up to 200 visible controls by role and accessible name.
   - Never values, never fields that look sensitive, nothing of ours.
   - The background asks for it with an 800 ms cap, so a page without the content script sends no snapshot.
   - The side panel keeps the last three turns per tab and sends them with each question.
-  - With the switch on, the answer label says who decided: "From this app's guide library", "AI assistant chose this · steps from the app's discovered behaviour", or "AI assistant · from what it knows about this app".
+  - The answer label now says who decided: "From this app's guide library", "AI assistant chose this · steps from the app's discovered behaviour", or "AI assistant · from what it knows about this app".
 - **Config:** `ADAP_MODEL_AGENT` (default Claude Haiku 5.5, kept by measurement) and `ADAP_AGENT_EFFORT` (default low).
 - **Evaluation:** `pnpm agent:eval --cases <file>` scores the matcher alone and the full path against expected outcomes (guide/field/page/doc/none/clarify). It reports what the agent fixed or broke, latency and cost, and simulates the live page from what discovery saw there.
   - The demo app's cases are in `apps/server/eval/demo-crm.cases.json`.
@@ -1409,7 +1403,7 @@ The owner asked for an agent instead: read the whole question with its context, 
 - A round trip to the browser per live-page read: not needed yet. The snapshot sent with the question covers what the agent reads.
 - Sonnet/Opus as the agent model: not needed. Haiku scored 20/20 on the demo set; the evaluation can compare models with `--model`.
 
-**Verification:** unit tests for the functions, the brief, the final-answer checks and the settled rule (guide-core `agent.test.ts`, 16). Server tests with a scripted agent (5): whole question, page and history in the brief; an invalid field corrected after an error; settled questions not calling the agent; failure or no answer keeping the matcher's answer; a malformed snapshot dropped. Server tests with the switch off (2): the agent is never called, the pre-agent path answers, and the setting parses on/true/1/yes. Live evaluation as above. Typecheck clean, unit tests 323/323, e2e 33/33 with the switch off. The extension builds, with no zod in its bundles.
+**Verification:** unit tests for the functions, the brief, the final-answer checks and the settled rule (guide-core `agent.test.ts`, 16). Server tests with a scripted agent (5): whole question, page and history in the brief; an invalid field corrected after an error; settled questions not calling the agent; failure or no answer keeping the matcher's answer; a malformed snapshot dropped. Live evaluation as above. Typecheck clean, unit tests 323/323. The extension builds, with no zod in its bundles.
 
 
 ---
@@ -1439,6 +1433,40 @@ The owner asked for an agent instead: read the whole question with its context, 
 - Deciding in the extension alone (probe the remaining steps, start at the furthest found): rejected. The panel's step list and the balloons would disagree, and "furthest" picks a visible Save.
 - Step preconditions written into each story: rejected for now. Authoring effort for every story; the recorded screen areas already say which window a step is in.
 - Asking every time: rejected. One extra click on every start; the question is only asked when the window name matches loosely.
+
+
+---
+
+## 2026-11-30 — AI agent always on; the extension is built per tenant and locked to its applications
+
+**Why:** two decisions by the owner.
+- The AI agent landed behind an `ADAP_AI_AGENT` switch that defaulted to off. The owner chose to remove the switch, so the agent runs whenever the server has an API key, as reviewed.
+- The extension must be tenant-specific. Only the application URLs configured for the tenant may use it, and even the toolbar button must do nothing elsewhere. The config lives in the code (no dashboard yet) and in the database, because a dashboard may provide it later. This replaces the earlier rule that application URLs never enter the repository. ADR 0007 records the decision.
+
+**What:**
+- **Agent switch removed:** `apps/extension/src/features.ts`, the build's `__ADAP_AI_AGENT__` define, `agentEnabled`/`aiAgent`, the `ADAP_AI_AGENT` line in `.env.example`, and the off-switch server test. The extension always sends the page snapshot and history. `.env.example` now lists `ADAP_MODEL_AGENT` and `ADAP_AGENT_EFFORT`.
+- **Tenant config in code:** `packages/shared/src/tenants.ts` (also `@adap/shared/tenants`) lists the tenants with their applications (id, name, environment) and the URLs each runs on. `urlAllowed` matches on scheme and host, ignoring ports, with `*.` for subdomains; `siteOf` reduces a URL to that form. Hosts are parsed like the browser does (IPv6, punycode), and URLs with a user name are rejected.
+- **Per-tenant build:** `pnpm ext:build --tenant <id>` builds for one tenant; the default `local` is localhost for development and the e2e test.
+  - The sites are the config's URLs plus the tenant's database origins, when `DATABASE_URL` can be read. Otherwise it warns and uses the code only. An unknown tenant, or one with no URLs, fails the build.
+  - The manifest's host permissions and content-script matches list only those sites. The global `side_panel` entry is gone.
+  - The sites are fixed into the bundles (`__ADAP_SITES__`).
+- **Lock** (`apps/extension/src/site-gate.ts`, started by the background):
+  - At start, the toolbar button and the side panel are disabled for all tabs. Each open tab is then checked.
+  - On every navigation and tab switch, a tab on an allowed site gets the button and panel back; any other tab has them disabled, so a click does nothing.
+  - The background also refuses side-panel requests about a tab outside the list ("Adap Guide isn't enabled for this site.").
+  - A tab swapped in under a new id (prerender) is checked too, and a stale check that finishes after a newer one doesn't apply its result.
+  - The side panel is now per tab: opening it on one tab doesn't show it on another, which needs its own click.
+- **Database:** `pnpm db tenants sync [id]` creates missing tenants and upserts their applications (origin = the first URL). It has been run: the database matches the code config. It overwrites each listed application's name, origin and environment. The local demo's origin is now the documented port 4310.
+
+**Verification:**
+- Unit tests: tenant config sanity and URL matching, including look-alike hosts, other schemes and non-URLs (`packages/shared/test/tenants.test.ts`). The site gate with a fake `chrome` (everything off at start, allowed tab on, others off, navigation in and out) and `tenantSites` (`apps/extension/test/site-gate.test.ts`).
+- Built for the sandbox tenant: the manifest lists only its host, has no side-panel default, its URL is fixed into the bundle, and no zod is in the bundles.
+
+**Alternatives considered:**
+- Database only: rejected. There is no way to edit it without a dashboard.
+- A git-ignored config file: rejected. The owner chose a committed file.
+- One build for all tenants, gated at runtime: rejected. Scripts would still be injected into every host, and the button would stay clickable.
+- `declarativeContent` rules for the button: not used. The side panel needs per-tab options anyway, and one listener handles both.
 
 
 ---

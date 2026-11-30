@@ -2,7 +2,6 @@
 import type { Answer, AppContent, AskTurn, Checklist, Navigate } from "@adap/shared";
 import type { FromBackground, GuideSession, ToBackground } from "./messages.js";
 import { Speaker, speakable, VoiceInput, voiceCommand, voiceSupported, type VoiceCommand } from "./voice.js";
-import { AI_AGENT } from "./features.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = $("log"), guide = $("guide"), where = $("where"), checklistEl = $("checklist");
@@ -183,8 +182,6 @@ function renderChecklist(): void {
 /** Who decided this answer, as the user should read it. */
 function sourceNote(a: Answer): string {
   if (a.answeredBy !== "ai") return "From this app's guide library";
-  // Without the agent, AI answers come from the single-call path: keep the label users already know.
-  if (!AI_AGENT) return "Explained by AI · steps from observed app behaviour";
   return a.matched || a.navigate || a.navigateChoices?.length || a.docItems.length
     ? "AI assistant chose this · steps from the app's discovered behaviour"
     : "AI assistant · from what it knows about this app";
@@ -205,10 +202,10 @@ async function ask(question: string, spoken = false): Promise<void> {
   bubble("q", esc(question));
   await refreshTab();
   // History only feeds the AI agent: with the switch off the ask is exactly the pre-agent one.
-  if (AI_AGENT && historyTab !== tabId) { history = []; historyTab = tabId; } // a conversation belongs to one tab
-  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question, ...(AI_AGENT ? { history } : {}) });
+  if (historyTab !== tabId) { history = []; historyTab = tabId; } // a conversation belongs to one tab
+  const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question, history });
   if (r?.ok && r.answer) {
-    if (AI_AGENT) history = [...history, { question: question.slice(0, 500), answer: gist(r.answer) }].slice(-3);
+    history = [...history, { question: question.slice(0, 500), answer: gist(r.answer) }].slice(-3);
     lastAnswer = renderAnswer(r.answer);
     // Not while the user is already asking the next question: the microphone would hear the answer.
     if (spoken && !voice.listening) speakAnswer(r.answer);

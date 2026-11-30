@@ -6,9 +6,6 @@
   "action": {
     "default_title": "Open Adap Guide"
   },
-  "side_panel": {
-    "default_path": "sidepanel.html"
-  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -19,16 +16,10 @@
     "tabs",
     "webNavigation"
   ],
-  "host_permissions": [
-    "http://localhost/*",
-    "http://127.0.0.1/*"
-  ],
+  "host_permissions": [],
   "content_scripts": [
     {
-      "matches": [
-        "http://localhost/*",
-        "http://127.0.0.1/*"
-      ],
+      "matches": [],
       "js": [
         "content.js"
       ],
