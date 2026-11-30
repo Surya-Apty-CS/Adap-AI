@@ -1,6 +1,6 @@
 /** Voice mode: which utterances are commands, and what an answer sounds like read aloud. */
 import { afterEach, describe, expect, it } from "vitest";
-import { Speaker, speakable, VoiceInput, voiceCommand } from "../src/voice.js";
+import { autoGuide, Speaker, speakable, VoiceInput, voiceCommand } from "../src/voice.js";
 
 describe("voice commands", () => {
   it("recognises short commands, in the ways people say them", () => {
@@ -156,5 +156,28 @@ describe("Speaker", () => {
     expect(s.lastText).toBe("answer B");
     delete (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
     delete (globalThis as Record<string, unknown>).speechSynthesis;
+  });
+});
+
+describe("a voice question that names a workflow starts it", () => {
+  const m = { processId: "create-task" };
+  it("starts the matched workflow", () => expect(autoGuide({ canGuide: true, matched: m })).toBe("create-task"));
+  it("not when nothing can be guided, or nothing matched", () => {
+    expect(autoGuide({ canGuide: false, matched: m })).toBeNull();
+    expect(autoGuide({ canGuide: true, matched: null })).toBeNull();
+  });
+  it("an empty list of field choices, or no navigation, still starts it", () => {
+    expect(autoGuide({ canGuide: true, matched: m, navigateChoices: [] })).toBe("create-task");
+    expect(autoGuide({ canGuide: true, matched: m, navigate: null })).toBe("create-task");
+  });
+  it("not when the user switched tabs while the answer loaded", () =>
+    expect(autoGuide({ canGuide: true, matched: m }, { tabChanged: true })).toBeNull());
+  it("not when that same guide is already running (its progress stays); another running guide is replaced", () => {
+    expect(autoGuide({ canGuide: true, matched: m }, { running: "create-task" })).toBeNull();
+    expect(autoGuide({ canGuide: true, matched: m }, { running: "edit-task" })).toBe("create-task");
+  });
+  it("not when the answer opens a field or page, or asks which field", () => {
+    expect(autoGuide({ canGuide: true, matched: m, navigate: { label: "Status" } })).toBeNull();
+    expect(autoGuide({ canGuide: true, matched: m, navigateChoices: [{}, {}] })).toBeNull();
   });
 });

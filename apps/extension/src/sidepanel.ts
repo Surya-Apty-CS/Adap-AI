@@ -1,7 +1,7 @@
 /** Side panel: the chat. Shows the three-part answer and, during a guide, live progress. */
 import type { Answer, AppContent, AskTurn, Checklist, Navigate } from "@adap/shared";
 import type { FromBackground, GuideSession, ToBackground } from "./messages.js";
-import { Speaker, speakable, VoiceInput, voiceCommand, voiceSupported, type VoiceCommand } from "./voice.js";
+import { autoGuide, Speaker, speakable, VoiceInput, voiceCommand, voiceSupported, type VoiceCommand } from "./voice.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const log = $("log"), guide = $("guide"), where = $("where"), checklistEl = $("checklist");
@@ -56,12 +56,21 @@ function renderAnswer(a: Answer): HTMLElement {
   d.querySelectorAll<HTMLButtonElement>("[data-checklist]").forEach((b) => b.addEventListener("click", () => void openChecklist(b.dataset.checklist!)));
   d.querySelectorAll<HTMLButtonElement>("[data-tip]").forEach((b) => b.addEventListener("click", () => void showMe({ type: "docs:tip", tabId, tipId: b.dataset.tip! }, b.textContent ?? "")));
   d.querySelectorAll<HTMLButtonElement>("[data-show]").forEach((b) => b.addEventListener("click", () => void showMe({ type: "docs:show", tabId, anchorLabel: b.dataset.show! }, b.dataset.show!)));
-  d.querySelectorAll<HTMLButtonElement>("[data-guide]").forEach((b) => b.addEventListener("click", async () => {
-    const r = await bg<{ ok: boolean; error?: string; session?: GuideSession }>({ type: "guide:start", tabId, processId: b.dataset.guide! });
-    if (!r?.ok) bubble("a", `<span class="msg">${esc(r?.error ?? "Couldn't start the guide.")}</span>`);
-    else renderGuide(r.session ?? null);
-  }));
+  guideButtons(d);
   return d;
+}
+
+/** "Guide me" buttons in an answer bubble (each wired once). */
+function guideButtons(root: ParentNode): void {
+  root.querySelectorAll<HTMLButtonElement>("[data-guide]:not([data-wired])").forEach((b) => {
+    b.dataset.wired = "";
+    b.addEventListener("click", () => void startGuide(b.dataset.guide!));
+  });
+}
+async function startGuide(processId: string, tab = tabId): Promise<void> {
+  const r = await bg<{ ok: boolean; error?: string; session?: GuideSession }>({ type: "guide:start", tabId: tab, processId });
+  if (!r?.ok) bubble("a", `<span class="msg">${esc(r?.error ?? "Couldn't start the guide.")}</span>`);
+  else renderGuide(r.session ?? null);
 }
 
 /**
@@ -90,6 +99,12 @@ function startNavigation(d: HTMLElement, nav: Navigate, question: string): void 
     return;
   }
   void bg({ type: "nav:go", tabId, navigate: nav, question });
+  // A page opens with no balloon on it: its workflows are offered here instead.
+  if (nav.pageOnly && nav.related?.length) {
+    chips.insertAdjacentHTML("afterbegin", nav.related.map((r) => `<button data-guide="${esc(r.processId)}">Guide me: ${esc(r.title)}</button>`).join(""));
+    guideButtons(chips);
+  }
+  if (nav.pageOnly) return; // nothing is highlighted on a page, so there is nothing to show again
   chips.insertAdjacentHTML("afterbegin", `<button data-nav-again>Show ${esc(nav.label)} again</button>`);
   chips.querySelector<HTMLButtonElement>("[data-nav-again]")?.addEventListener("click", () => void bg({ type: "nav:go", tabId, navigate: nav, question }));
 }
@@ -201,14 +216,23 @@ let lastAnswer: HTMLElement | null = null;
 async function ask(question: string, spoken = false): Promise<void> {
   bubble("q", esc(question));
   await refreshTab();
+  const askTab = tabId; // the tab the question is about (the user may switch tabs while the answer loads)
   // History only feeds the AI agent: with the switch off the ask is exactly the pre-agent one.
   if (historyTab !== tabId) { history = []; historyTab = tabId; } // a conversation belongs to one tab
   const r = await bg<{ ok: boolean; answer?: Answer; error?: string }>({ type: "ask", tabId, question, history });
   if (r?.ok && r.answer) {
     history = [...history, { question: question.slice(0, 500), answer: gist(r.answer) }].slice(-3);
     lastAnswer = renderAnswer(r.answer);
+    // Asked by voice and it names a workflow: start it on the page now, without waiting for "Guide me".
+    let process: string | null = null;
+    if (spoken && autoGuide(r.answer)) {
+      const cur = await bg<{ ok: boolean; session?: GuideSession | null }>({ type: "guide:state", tabId: askTab });
+      const s = cur?.session;
+      process = autoGuide(r.answer, { tabChanged: tabId !== askTab, running: s && s.status === "running" ? s.processId : null });
+      if (process) void startGuide(process, askTab);
+    }
     // Not while the user is already asking the next question: the microphone would hear the answer.
-    if (spoken && !voice.listening) speakAnswer(r.answer);
+    if (spoken && !voice.listening) speakAnswer(r.answer, !!process);
   } else {
     const msg = r?.error ?? "No answer. Is the answer server running?";
     bubble("a", `<span class="msg">${esc(msg)}</span>`);
@@ -253,11 +277,11 @@ function say(text: string): void {
 function stopSpeaking(): void { speaker.cancel(); quiet.hidden = true; if (!voice.listening && !voiceText.textContent) voiceStatus.hidden = true; }
 quiet.addEventListener("click", stopSpeaking);
 
-function speakAnswer(a: Answer): void {
+function speakAnswer(a: Answer, started = false): void {
   const hints: string[] = [];
   if (a.navigate) hints.push(a.navigate.record && !a.navigate.url ? `Tell me which ${a.navigate.record.object}, or pick it from the list.` : `I'm opening ${a.navigate.label} for you.`);
   else if (a.navigateChoices?.length) hints.push(`Which one do you mean: ${a.navigateChoices.map((n) => n.label).join(", or ")}?`);
-  if (a.canGuide && a.matched) hints.push("Say guide me, and I'll walk you through it.");
+  if (a.canGuide && a.matched) hints.push(started ? "I'm starting it on the page." : "Say guide me, and I'll walk you through it.");
   say(`${speakable(a.explanation.text, a.steps, a.matched?.title)} ${hints.join(" ")}`.trim());
 }
 

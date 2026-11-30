@@ -146,7 +146,7 @@ export async function startDocGuides(): Promise<void> {
 }
 
 /**
- * After direct navigation: highlight the field with a "where you are / how you got here" balloon.
+ * After direct navigation: point at the field with a balloon named after it (its instruction, tip, workflows).
  * Waits up to 15 s for the field to render (SPA pages, slow record pages).
  *  - phase "find" (sent to every frame): highlight if found and return true; otherwise stay silent.
  *  - phase "missing" (top frame, after no frame found it): show the note without the highlight.

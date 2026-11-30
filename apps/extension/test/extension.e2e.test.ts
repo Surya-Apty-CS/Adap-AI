@@ -288,23 +288,48 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     return a;
   };
   const pointText = (page: Page) => page.locator('[id="adap-doc-point"] [data-adap-card]').innerText().catch(() => "");
+  /** The field's balloon points at it: named after it, anchored, and not the "couldn't find" note. */
+  const pointedAt = async (page: Page, label: string) => {
+    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain(label);
+    expect(await page.locator('[id="adap-doc-point"]').getAttribute("data-anchored")).toBe("true");
+    expect(await pointText(page)).not.toContain("I couldn't find");
+  };
 
-  it("opens the field's page in the same tab and explains the path from the previous page", async () => {
+  it("opens the field's page in the same tab and points at the field, with no 'you're here' or path text", async () => {
     const { page, tabId } = await openTab("/settings");
     await go(tabId, "Where do I set the contact type?");
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/accounts/new`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("You're on New Account");
+    await pointedAt(page, "Contact Type");
     const t = await pointText(page);
-    expect(t).toContain("Here is Contact Type");
-    expect(t).toContain("Path from Settings: Settings → Accounts (navigation bar) → New Account");
+    for (const gone of ["You're on", "Here is", "Path from", "Also on"]) expect(t).not.toContain(gone);
     expect((await session(tabId))).toBeNull(); // no step-by-step guide was started
+    await page.close();
+  });
+
+  it("a page: it just opens, with no balloon on it", async () => {
+    const { page, tabId } = await openTab("/settings");
+    const a = await go(tabId, "take me to the opportunities page");
+    expect(a.navigate?.pageOnly).toBe(true);
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities`);
+    await page.waitForTimeout(1500);
+    expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0);
+    await page.close();
+  });
+
+  it("a page you're already on: no balloon and no reload", async () => {
+    const { page, tabId } = await openTab("/opportunities");
+    await page.evaluate(() => { (window as unknown as { stay: boolean }).stay = true; });
+    await go(tabId, "take me to the opportunities page");
+    await page.waitForTimeout(1500);
+    expect(await page.evaluate(() => (window as unknown as { stay?: boolean }).stay)).toBe(true); // not reloaded
+    expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0);
     await page.close();
   });
 
   it("offers the workflow done with that field in the same balloon, and starts it from there", async () => {
     const { page, tabId } = await openTab("/settings");
     const a = await go(tabId, "Where do I set the contact type?");
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Contact Type");
+    await pointedAt(page, "Contact Type");
     const related = a.navigate?.related ?? [];
     // The form's own workflow (Create an account) and the one that sets the same field elsewhere (Add a contact).
     expect(related.map((r) => r.processId)).toEqual(expect.arrayContaining(["create-account", "add-contact-story"]));
@@ -322,7 +347,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     const { page, tabId } = await openTab("/opportunities/101");
     await go(tabId, "handover notes");
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await pointedAt(page, "Handover Notes");
     await page.locator('[id="adap-doc-point"]').getByRole("button", { name: "Show guidance" }).click();
     await expect.poll(() => page.locator('[id="adap-doc-tip-handover-notes-renewal"] [data-adap-card]').innerText().catch(() => "")).toContain("1. Current scope");
     await page.close();
@@ -335,7 +360,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Pick an Opportunity");
     await page.locator('a[href="/opportunities/101"]').first().click(); // the user picks a record
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await pointedAt(page, "Handover Notes");
     await page.close();
   });
 
@@ -343,7 +368,10 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     const { page, tabId } = await openTab("/opportunities");
     await go(tabId, "where is search help");
     const frame = page.frameLocator('iframe[name="help"]');
-    await expect.poll(() => frame.locator('[id="adap-doc-point"] [data-adap-card]').innerText().catch(() => ""), { timeout: 15_000 }).toContain("Here is Search help");
+    const card = frame.locator('[id="adap-doc-point"] [data-adap-card]');
+    await expect.poll(() => card.innerText().catch(() => ""), { timeout: 15_000 }).toContain("Search help");
+    expect(await frame.locator('[id="adap-doc-point"]').getAttribute("data-anchored")).toBe("true");
+    expect(await card.innerText()).not.toContain("I couldn't find");
     await page.waitForTimeout(9_000); // past the old 8 s search, after which the top frame used to claim it was missing
     expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0);
     await page.close();
@@ -358,7 +386,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await page.waitForTimeout(1500);
     expect(await page.locator('[id="adap-doc-point"]').count()).toBe(0); // not shown on the wrong page
     await page.goto(`${demo.baseUrl}/accounts/new`); // e.g. after signing in, the user arrives
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Contact Type");
+    await pointedAt(page, "Contact Type");
     await page.close();
   });
 
@@ -369,7 +397,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await sw.evaluate(([id, n, q]: [number, unknown, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.goToRecord(id, n, q, "Acme renewal"),
       [tabId, a.navigate, "open handover notes in opportunity"] as [number, unknown, string]);
     await expect.poll(() => page.url(), { timeout: 20_000 }).toBe(`${demo.baseUrl}/opportunities/101/edit`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Handover Notes");
+    await pointedAt(page, "Handover Notes");
     await page.close();
   });
 
@@ -378,7 +406,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     const a = await go(tabId, "where do I turn off emails about new opportunities");
     expect(a.navigate).toMatchObject({ label: "Email me about new opportunities", reveal: { label: "Notifications" } });
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/settings`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Email me about new opportunities");
+    await pointedAt(page, "Email me about new opportunities");
     expect(await page.getByRole("tab", { name: "Notifications" }).getAttribute("aria-selected")).toBe("true");
     await page.close();
   });
@@ -398,7 +426,7 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
     await expect.poll(() => leave.innerText().catch(() => ""), { timeout: 15_000 }).toContain("Unsaved changes");
     await leave.getByRole("button", { name: "Leave" }).click();
     await expect.poll(() => page.url(), { timeout: 15_000 }).toBe(`${demo.baseUrl}/settings`);
-    await expect.poll(() => pointText(page), { timeout: 15_000 }).toContain("Here is Display name");
+    await pointedAt(page, "Display name");
     await page.close();
   });
 

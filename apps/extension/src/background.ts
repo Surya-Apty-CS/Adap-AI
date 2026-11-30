@@ -215,12 +215,17 @@ async function contentFor(pageUrl: string | undefined): Promise<AppContent | nul
 type Navigate = NonNullable<Answer["navigate"]>;
 const pointKey = (tabId: number) => `point:${tabId}`;
 
-function pointMessage(n: Navigate): Extract<ToContent, { type: "docs:point" }> {
-  const path = n.path.length ? `**Path${n.fromTitle ? ` from ${n.fromTitle}` : ""}:** ${[...(n.fromTitle ? [n.fromTitle] : []), ...n.path].join(" → ")}` : "";
-  if (!n.url) return { type: "docs:point", label: null, title: n.record ? `Pick ${an(n.record.object)}` : "Pick a record", lines: [n.note ?? "", path].filter(Boolean) };
+/**
+ * "Take me to X": no "you're on … / here is … / path" balloon (owner's decision, 2026-12-01). A page just opens
+ * (null: nothing to show). A field is pointed at, the balloon named after it, carrying only what helps act on it:
+ * an instruction ("To create an invoice, click New."), its tip and its workflows.
+ */
+function pointMessage(n: Navigate): Extract<ToContent, { type: "docs:point" }> | null {
+  if (n.pageOnly) return null;
+  if (!n.url) return { type: "docs:point", label: null, title: n.record ? `Pick ${an(n.record.object)}` : "Pick a record", lines: [n.note ?? ""].filter(Boolean) };
   return {
-    type: "docs:point", label: n.pageOnly ? null : n.label, title: `You're on ${n.targetTitle}`,
-    lines: [n.message ?? (n.pageOnly ? "" : `Here is **${n.label}**.`), path, n.alsoOn.length ? `Also on: ${n.alsoOn.join(", ")}.` : ""].filter(Boolean),
+    type: "docs:point", label: n.label, title: n.label,
+    lines: n.message ? [n.message] : [],
     ...(n.tipId ? { tipId: n.tipId } : {}),
     ...(n.element ? { element: { selectors: n.element.selectors } } : {}),
     ...(n.related?.length ? { related: n.related } : {}),
@@ -284,14 +289,17 @@ async function leaveOk(tabId: number, request: NavRequest): Promise<boolean> {
   return false;
 }
 
-/** Go to `url` (same tab) and do `msg` there once loaded; or do it now when the tab is already there. */
-async function goAndDo(tabId: number, url: string, msg: PointMsg | FindRecordMsg, request: NavRequest): Promise<void> {
+/**
+ * Open `url` in the same tab (asking first about unsaved input) and do `msg` there once loaded, or now when the
+ * tab is already there; null: just open it.
+ */
+async function goAndDo(tabId: number, url: string, msg: PointMsg | FindRecordMsg | null, request: NavRequest): Promise<void> {
   const tab = await chrome.tabs.get(tabId);
   // Already there: same URL, or same path when the target needs no query (don't reload away the user's filters).
   const there = tab.url?.split("#")[0] === url.split("#")[0] || (pathKey(tab.url) === pathKey(url) && !new URL(url).search && !url.includes("#/"));
-  if (there) { await deliver(tabId, msg); return; }
+  if (there) { if (msg) await deliver(tabId, msg); return; }
   if (!(await leaveOk(tabId, request))) return;
-  await chrome.storage.session.set({ [pointKey(tabId)]: { msg, expect: pathKey(url), expires: Date.now() + POINT_TTL } satisfies PendingPoint });
+  if (msg) await chrome.storage.session.set({ [pointKey(tabId)]: { msg, expect: pathKey(url), expires: Date.now() + POINT_TTL } satisfies PendingPoint });
   await chrome.tabs.update(tabId, { url });
 }
 
@@ -300,8 +308,9 @@ async function goToField(tabId: number, n: Navigate, question?: string, confirme
   if (n.record && !n.url && question) { await goToRecord(tabId, n, question, undefined, confirmed); return; }
   const target = n.url ?? n.fallbackUrl;
   await chrome.storage.session.remove([pointKey(tabId), followKey(tabId)]); // a new request replaces any earlier one
-  if (!target) { await deliverPoint(tabId, pointMessage(n)); return; }
-  await goAndDo(tabId, target, pointMessage(n), { type: "nav:go", tabId, navigate: n, ...(question ? { question } : {}), confirmed });
+  const msg = pointMessage(n);
+  if (!target) { if (msg) await deliverPoint(tabId, msg); return; }
+  await goAndDo(tabId, target, msg, { type: "nav:go", tabId, navigate: n, ...(question ? { question } : {}), confirmed });
 }
 
 /**
@@ -347,7 +356,7 @@ async function onPointNavigation(tabId: number): Promise<void> {
   if (!looksLikeRecord) return; // the user went elsewhere: keep waiting until it expires
   await chrome.storage.session.remove(fk);
   await deliverPoint(tabId, {
-    type: "docs:point", label: follow.label, title: `In this ${follow.object}`, lines: [`Here is **${follow.label}**.`],
+    type: "docs:point", label: follow.label, title: follow.label, lines: [],
     ...(follow.reveal ? { reveal: follow.reveal } : {}),
   });
 }

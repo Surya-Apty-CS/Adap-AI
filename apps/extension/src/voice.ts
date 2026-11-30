@@ -50,6 +50,21 @@ export function voiceCommand(utterance: string): VoiceCommand | null {
   return COMMANDS.find(([, re]) => re.test(u))?.[0] ?? null;
 }
 
+/**
+ * A question asked by voice that names a workflow starts it on the page right away (no "Guide me" click):
+ * the process to start, or null. Not when the answer opens a field or page (that happens by itself) or asks
+ * which of several fields was meant; not when the user moved to another tab while the answer loaded (the guide
+ * would start on a page they didn't ask about); not when that same guide is already running (its progress stays).
+ */
+export function autoGuide(
+  a: { canGuide: boolean; matched?: { processId: string } | null; navigate?: unknown; navigateChoices?: unknown[] },
+  ctx: { tabChanged?: boolean; running?: string | null } = {},
+): string | null {
+  if (!a.canGuide || !a.matched || a.navigate || a.navigateChoices?.length) return null;
+  if (ctx.tabChanged || ctx.running === a.matched.processId) return null;
+  return a.matched.processId;
+}
+
 /** What to read aloud for an answer: plain text, no markdown, the steps numbered, kept short. */
 export function speakable(explanation: string, steps: string[], title?: string): string {
   const plain = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
