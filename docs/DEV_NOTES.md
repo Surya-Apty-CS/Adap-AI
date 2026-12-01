@@ -1595,3 +1595,31 @@ other ways people do them.
 - Tests added: verdict for another element refused; signatures; duplicate learned and wrong keys; AI failing or
   answering an unknown id; unknown step 400; numbered labels; no data attributes in candidates; StepTracker
   (verdicts once, other ways never from rows or values, skips on optional steps give no verdict).
+
+---
+
+## 2026-12-01 — Voice questions start their guide; "Take me to X" without "you're here"
+
+**Why:** the owner asked for two changes:
+- a question asked by voice should start its workflow on the page straight away, with no "Guide me" click;
+- "Take me to X" should stop showing the balloon that says where the user is ("You're on …", "Here is …", the path).
+
+**What:**
+- **Voice** (`autoGuide` in `voice.ts`, used by `ask` in `sidepanel.ts`): when a spoken question's answer matches a workflow that can be guided, the side panel starts it on the question's tab. It is skipped when:
+  - the answer opens a field or page (that happens by itself) or asks which field was meant;
+  - the user switched tabs while the answer was loading (the guide would start on a page they didn't ask about);
+  - that same guide is already running (its progress is kept; a different guide replaces it, as a "Guide me" click does).
+  Typed questions are unchanged. The spoken hint says "I'm starting it on the page" when speech output is on.
+- **Take me to X** (`pointMessage` in `background.ts`):
+  - A page just opens, with no balloon (`goAndDo` accepts no message: open only). Its workflows are offered as "Guide me" buttons in the side panel answer instead, and there is no "Show again".
+  - A field is still pointed at, with a balloon named after it. It carries only what helps act on it: an instruction ("To create an invoice, click New."), its tip and its workflows. There is no "You're on", "Here is", "Path from" or "Also on".
+  - Unchanged: the unsaved-changes prompt, the "Pick a record" note (now without the path line) and the "couldn't find" note.
+
+**Verification:**
+- Unit tests for `autoGuide`: matched, navigation, field choices, tab changed, same or another guide running.
+- Extension e2e 25/25. A field balloon must be anchored and must not be the missing-field note. A page opens with no balloon. A page the user is already on gets no balloon and no reload.
+- Code review: approved after one round of fixes (stale tab, restarting a running guide, weak e2e checks).
+
+**Alternatives considered:**
+- No balloon for fields either: rejected. The user still needs to see where the field is, and the field's workflows were asked for in the same balloon earlier.
+- Auto-starting on every matched answer, typed ones too: rejected. The owner asked for voice; typed questions keep the explicit click.
