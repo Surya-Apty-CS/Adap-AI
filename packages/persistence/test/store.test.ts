@@ -142,3 +142,24 @@ describe("element labels (assigned by review)", () => {
     await expect(store.elementLabels.put("acme", "app_example", [{ elementId: "not-an-id", label: "A" }], "human", "t")).rejects.toThrow();
   });
 });
+
+describe("discovery runs", () => {
+  const app = { id: "app_sf", name: "SF", baseUrl: "https://sf.example.com", environment: "sandbox" as const, discoveredAt: "2026-12-01T00:00:00Z", pageIds: [] };
+  const empty = { pages: [], processes: [], unknowns: [], assumptions: [] };
+  const story = { appId: "app_sf", generatedAt: "2026-12-01T00:00:00Z", baseline: empty, baselineGenerator: { name: "t", limitations: [] }, aiSuggestions: null, aiGenerator: null };
+  const report = { ok: true, checkedAt: "2026-12-01T00:00:00Z", issues: [], rejectedItems: [], unsupportedStepIds: [] };
+  const run = (runId: string) => ({ runId, application: app, pages: [], elements: [], selectors: [], interactions: [], observations: [] });
+
+  it("keeps runs per tenant; the newest is latest", async () => {
+    await store.discoveryRuns.save("acme", { run: run("r1"), story, report });
+    await new Promise((r) => setTimeout(r, 5));
+    await store.discoveryRuns.save("acme", { run: run("r2"), story, report });
+    expect((await store.discoveryRuns.latest("acme", "app_sf"))?.run.runId).toBe("r2");
+    expect((await store.discoveryRuns.list("acme", "app_sf")).map((r) => r.runId)).toEqual(["r2", "r1"]);
+    expect(await store.discoveryRuns.latest("other", "app_sf")).toBeNull();
+  });
+
+  it("validates what it stores", async () => {
+    await expect(store.discoveryRuns.save("acme", { run: { ...run("bad"), application: { ...app, id: "SF" } }, story, report })).rejects.toThrow();
+  });
+});

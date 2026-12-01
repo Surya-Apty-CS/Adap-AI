@@ -1,7 +1,9 @@
 /**
  * pnpm discover [--tenant <id> --app <appId>] [--provider auto|deterministic|anthropic] [--headed] [--base-url URL] [--out DIR] [--resume]
- * Without --app: the built-in demo CRM. With it: the tenant's application config from the database.
- * --resume: continue from output/<app>/latest (skip the crawl, run only the probes/scenarios not done yet).
+ * Without --app: the built-in demo CRM (results in output/). With it: the tenant's application config from the database,
+ * and the results (run, story, report, knowledge) go to the database only: nothing is written to files.
+ * --digest: also write page digests (working files for story writing) to tenant-data/<t>/<app>/digests.
+ * --resume: continue from the app's latest run (skip the crawl, run only the probes/scenarios not done yet).
  * --wait-login <min>: visible browser; when the app logs out, wait for the user to log in again in that window, then continue.
  * --assist [--assist-read-only <regex>] [--assist-idle <min>]: a reviewer works alongside: unlabeled fields are
  *   queued live (tenant-data/<t>/<app>/live/gaps.jsonl), then the browser stays open for commands (live/commands.jsonl).
@@ -13,7 +15,7 @@ import { startDemoServer } from "@adap/demo-crm";
 import { demoConfig, resolveConfig } from "../config-source.js";
 import { loadLabels } from "../labels.js";
 import { runPipeline } from "../pipeline.js";
-import { loadLatestRun, saveRun } from "../store.js";
+import { latestDiscovery, saveDiscovery, type RunPlace } from "../store.js";
 import { AnthropicStoryProvider } from "../story/anthropic.js";
 
 const args = process.argv.slice(2);
@@ -57,10 +59,12 @@ try {
   const only = opt("only", "");
   if (only) config.scenarios = config.scenarios.filter((s) => only.split(",").includes(s.id));
   console.log(`Config: ${configName} → ${config.baseUrl} (${config.environment})`);
-  const resumeFrom = flag("resume") ? loadLatestRun(outDir, config.appId) : null;
+  const place: RunPlace = resolved.isDemo ? { outDir } : { tenant: resolved.tenant! };
+  const resumeFrom = flag("resume") ? (await latestDiscovery(place, config.appId))?.run ?? null : null;
   // Page digests for story writing: tenant apps under the git-ignored tenant-data/, the demo under output/.
-  const digestDir = flag("no-digest") ? null : resolved.isDemo ? resolve(outDir, config.appId, "digests") : resolve("tenant-data", resolved.tenant!, config.appId, "digests");
-  if (flag("resume") && !resumeFrom) console.log(`No previous run in ${outDir}/${config.appId}/latest: running from scratch.`);
+  // Tenant apps: only with --digest (they can be written any time from the database: pnpm stories digest).
+  const digestDir = flag("no-digest") ? null : resolved.isDemo ? resolve(outDir, config.appId, "digests") : flag("digest") ? resolve("tenant-data", resolved.tenant!, config.appId, "digests") : null;
+  if (flag("resume") && !resumeFrom) console.log(`No previous run of ${config.appId}: running from scratch.`);
   // --assist: a reviewer works alongside (gap queue during the run, then commands in a browser kept open). Tenant apps only.
   const assistDir = flag("assist") ? (resolved.isDemo ? resolve(outDir, config.appId, "live") : resolve("tenant-data", resolved.tenant!, config.appId, "live")) : null;
   if (assistDir) mkdirSync(assistDir, { recursive: true, mode: 0o700 });
@@ -72,7 +76,7 @@ try {
     ...(resolved.isDemo ? {} : { loadLabels: () => loadLabels(resolved.tenant!, config.appId) }),
     ...(assistDir ? { assist: { dir: assistDir, readOnly: readOnly ? new RegExp(readOnly, "i") : null, idleMinutes: Number(opt("assist-idle", "60")) } } : {}),
   });
-  const dir = saveRun(outDir, run, story, report, knowledge);
+  const dir = await saveDiscovery(place, run, story, report, knowledge);
   // Database configured: store the knowledge as a new version for the tenant (--tenant, default "local").
   if (process.env.DATABASE_URL) {
     const { connect, migrate, Store } = await import("@adap/persistence");

@@ -37,12 +37,14 @@ pnpm db create-key <tenant>                                   # API key for the 
 pnpm db app-config set <tenant> --file tenant-data/<tenant>/<app>.config.json   # local file, git-ignored
 pnpm db app-config get <tenant> <appId> --out tenant-data/<tenant>/<app>.config.json  # edit, then set again
 pnpm app:login --tenant <tenant> --app <appId>                # visible browser: log in yourself, press Enter
-pnpm discover  --tenant <tenant> --app <appId> [--resume]     # --resume continues after a sandbox logout
+pnpm discover  --tenant <tenant> --app <appId> [--resume] [--wait-login 20]   # --resume continues after a sandbox logout; --wait-login pauses for you to log in
 pnpm knowledge --tenant <tenant> --app <appId> [--content-only]
 pnpm ext:build --tenant <tenant>                              # extension works only on that tenant's app URLs (packages/shared/src/tenants.ts)
 pnpm db tenants sync [<tenant>]                               # copy the tenant config in code to the database (overwrites each app's name, origin, environment)
 ```
 The config schema is `DiscoveryConfig` in `packages/shared/src/app-config.ts`. Keep local copies of tenant files in `tenant-data/` (git-ignored).
+
+Everything discovery learns about a tenant application is stored in the database, never in code or files: the run (pages, elements, selectors, interactions, observations), its story, validation report and knowledge pack (`discovery_runs`), knowledge versions, stories and labels. `pnpm viewer --tenant <tenant> --app <appId>` reads it from there; page digests for story writing are working files written on demand (`pnpm stories digest`, or `pnpm discover --digest`). Only the built-in demo CRM writes to `output/`. The answer server uses an application's knowledge only on that application's own sites (its origin and the URLs in `packages/shared/src/tenants.ts`): never on another application's pages, even when a client names the app.
 
 Selector generation follows the Studio picker spec (docs/specs/ELEMENT_SELECTOR_GENERATION.md). Opt-ins for comparison: `--selector-exclude-dynamic`, `--selector-shadow-root`. Use `--skip-scenarios` for a crawl that creates no records. Report: docs/reports/selector-generation-comparison.md.
 

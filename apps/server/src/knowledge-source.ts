@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type KnowledgePack, StorySet } from "@adap/shared";
 import type { Store } from "@adap/persistence";
 import { applyStories } from "@adap/guide-core";
+import { DEFAULT_TENANT, siteOf, tenantConfig, urlAllowed } from "@adap/shared/tenants";
 import { PackStore } from "./packs.js";
 
 export interface KnowledgeSource {
@@ -16,9 +17,14 @@ export class FileKnowledgeSource implements KnowledgeSource {
   private files: PackStore;
   constructor(dir: string) { this.files = new PackStore(dir); }
   get dir(): string { return this.files.dir; }
-  /** Dev mode: stories from output/<app>/latest/stories.json (if present) are applied like approved ones. */
+  /**
+   * Dev mode (no database): only the local development tenant's apps (the demo on localhost). Tenant applications'
+   * knowledge is served from the database only, so a stray pack file is never shown on another app.
+   * Stories from output/<app>/latest/stories.json (if present) are applied like approved ones.
+   */
   async all(): Promise<{ pack: KnowledgePack; version: number }[]> {
-    return this.files.all().map((pack) => {
+    const local = (tenantConfig(DEFAULT_TENANT)?.apps ?? []).flatMap((a) => a.urls).map(siteOf);
+    return this.files.all().filter((pack) => urlAllowed(pack.origin, local)).map((pack) => {
       const f = join(this.files.dir, pack.appId, "latest", "stories.json");
       let stories: StorySet | null = null;
       try { if (existsSync(f)) stories = StorySet.parse(JSON.parse(readFileSync(f, "utf8"))); } catch (e) { console.warn(`Ignoring invalid ${f}: ${(e as Error).message.split("\n")[0]}`); }
@@ -47,9 +53,19 @@ export class DbKnowledgeSource implements KnowledgeSource {
   }
 }
 
+/** Where an app runs: its pack's origin plus the tenant config's URLs for it (scheme + host, as the extension matches). */
+export function appSites(tenantId: string, pack: KnowledgePack): string[] {
+  const urls = tenantConfig(tenantId)?.apps.find((a) => a.id === pack.appId)?.urls ?? [];
+  return [...new Set([pack.origin, ...urls].flatMap((u) => { try { return [siteOf(u)]; } catch { return []; } }))];
+}
+
+/**
+ * The knowledge for the application the page is on, or null. Strictly by the page's URL: an app's knowledge is used
+ * only on that app's own sites (Salesforce's on Salesforce, Aspire's on Aspire), never picked by app ID alone.
+ * An app ID sent by the client must agree with the page (a guide doesn't carry over to another app).
+ */
 export async function packFor(src: KnowledgeSource, tenantId: string, pageUrl?: string, appId?: string) {
-  const all = await src.all(tenantId);
-  let origin: string | null = null;
-  try { origin = pageUrl ? new URL(pageUrl).origin : null; } catch { /* invalid url */ }
-  return all.find((x) => x.pack.origin === origin) ?? (appId ? all.find((x) => x.pack.appId === appId) : undefined) ?? null;
+  if (!pageUrl) return null;
+  const hit = (await src.all(tenantId)).find((x) => urlAllowed(pageUrl, appSites(tenantId, x.pack))) ?? null;
+  return hit && (!appId || hit.pack.appId === appId) ? hit : null;
 }

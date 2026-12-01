@@ -80,9 +80,9 @@ pnpm db create-tenant <tenant> "<Customer name>"
 pnpm db create-key <tenant> extension      # copy the adap_… key it prints: it's shown only once
 
 # 4. Load knowledge for that tenant: either run discovery …
-pnpm discover --tenant <tenant> --app <appId>   # the app's config comes from the database (pnpm db app-config)
-#    … or import a pack you already have:
-pnpm db import <tenant> app_demo-crm demo
+pnpm discover --tenant <tenant> --app <appId>   # config from the database; the run, story and knowledge are stored there too (no files)
+#    … or move runs left in output/<appId>/ by older versions into the database:
+pnpm db import-runs <tenant> <appId> [--delete-files]
 
 # 5. Check
 pnpm db status

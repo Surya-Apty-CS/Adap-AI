@@ -4,7 +4,8 @@
  *   create-tenant <id> "<name>"               create a tenant (customer)
  *   create-key <tenantId> [label]             create an API key for the extension (shown ONCE)
  *   revoke-key <tenantId> <keyId>             revoke an API key
- *   import <tenantId> <appId> [environment]   import output/<appId>/latest/knowledge.json as a new version
+ *   import-runs <tenantId> <appId> [dir] [--delete-files]   move old file runs (dir, default output/<appId>) into the
+ *                                             database (discovery_runs); --delete-files removes the folders afterwards
  *   delete-app <tenantId> <appId> --yes       remove an app's knowledge, workflows and executions for a tenant
  *   status [tenantId]                         migrations, tenants, apps, versions, AI cost
  *   app-config list <tenantId>                apps configured for a tenant
@@ -19,10 +20,9 @@
  * as a local JSON file (keep it outside git, e.g. tenant-data/, which is git-ignored) and store it with
  * app-config set.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { connect, migrate, Store } from "@adap/persistence";
-import { KnowledgePack } from "@adap/shared";
 import { TENANTS } from "@adap/shared/tenants";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -62,14 +62,33 @@ try {
       console.log(`Revoked ${args[1]}.`);
       break;
     }
-    case "import": {
-      need(2, "import <tenantId> <appId> [environment]");
-      const [tenantId, appId, env = "sandbox"] = args as [string, string, string?];
+    case "import-runs": {
+      // Discovery results used to be written to output/<appId>/<runId>/: move them into the database.
+      need(2, "import-runs <tenantId> <appId> [dir] [--delete-files]");
+      const [tenantId, appId] = args as [string, string];
+      const dir = resolve(args[2] && !args[2].startsWith("--") ? args[2] : join(process.env.ADAP_OUTPUT_DIR ?? "output", appId));
+      await migrate(db);
       if (!(await store.tenants.get(tenantId))) throw new Error(`No tenant "${tenantId}".`);
-      const file = join(resolve(process.env.ADAP_OUTPUT_DIR ?? "output"), appId, "latest", "knowledge.json");
-      const pack = KnowledgePack.parse(JSON.parse(readFileSync(file, "utf8")));
-      const r = await store.knowledge.saveVersion(tenantId, pack, env, "cli-import");
-      console.log(`Imported ${appId} as version ${r.version}. Workflow versions: ${Object.entries(r.workflowVersions).map(([k, v]) => `${k}@${v}`).join(", ")}`);
+      if (!existsSync(dir)) throw new Error(`No folder ${dir}.`);
+      const read = (d: string, f: string) => (existsSync(join(d, f)) ? JSON.parse(readFileSync(join(d, f), "utf8")) : null);
+      // Oldest first, so the newest run ends up as the latest; "latest" is a copy of one of them.
+      const runs = readdirSync(dir).filter((r) => r !== "latest" && existsSync(join(dir, r, "application.json"))).sort();
+      let n = 0;
+      for (const r of runs) {
+        const d = join(dir, r);
+        const { runId, ...application } = read(d, "application.json");
+        if (application.id !== appId) { console.log(`  skipped ${r}: run of ${application.id}`); continue; }
+        if (!read(d, "story.json") || !read(d, "validation.json")) { console.log(`  skipped ${r}: no story or validation report`); continue; }
+        await store.discoveryRuns.save(tenantId, {
+          run: { runId, application, pages: read(d, "pages.json"), elements: read(d, "elements.json"), selectors: read(d, "selectors.json"), interactions: read(d, "interactions.json"), observations: read(d, "observations.json") },
+          story: read(d, "story.json"), report: read(d, "validation.json"), knowledge: read(d, "knowledge.json"),
+        }, "cli-import");
+        n++;
+        console.log(`  imported ${r}`);
+      }
+      console.log(`Imported ${n} of ${runs.length} run(s) of ${appId} into tenant "${tenantId}".`);
+      if (args.includes("--delete-files") && n === runs.length) { rmSync(dir, { recursive: true, force: true }); console.log(`Removed ${dir}.`); }
+      else if (args.includes("--delete-files")) console.log(`Kept ${dir}: not every run was imported.`);
       break;
     }
     case "delete-app": {
@@ -137,7 +156,7 @@ try {
       break;
     }
     default:
-      console.log("Commands: migrate | create-tenant <id> <name> | create-key <tenantId> [label] | revoke-key <tenantId> <keyId> | import <tenantId> <appId> [environment] | delete-app <tenantId> <appId> --yes | status [tenantId] | app-config list|get|set … | tenants sync [tenantId]");
+      console.log("Commands: migrate | create-tenant <id> <name> | create-key <tenantId> [label] | revoke-key <tenantId> <keyId> | import-runs <tenantId> <appId> [dir] [--delete-files] | delete-app <tenantId> <appId> --yes | status [tenantId] | app-config list|get|set … | tenants sync [tenantId]");
   }
 } catch (e) {
   console.error((e as Error).message);

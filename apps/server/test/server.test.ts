@@ -35,11 +35,16 @@ describe("answer server", () => {
     expect(body.canGuide).toBe(false);
   });
 
-  it("re-plans off-site when given the appId: opens the app first", async () => {
-    const { status, body } = await post("/api/plan", { processId: "create-opportunity", pageUrl: "https://example.com/", appId: "app_demo-crm" });
-    expect(status).toBe(200);
-    expect(body.appId).toBe("app_demo-crm");
-    expect(body.steps[0].kind).toBe("goto");
+  it("never uses an app's knowledge off its own site, even when given the appId", async () => {
+    const { status } = await post("/api/plan", { processId: "create-opportunity", pageUrl: "https://example.com/", appId: "app_demo-crm" });
+    expect(status).toBe(404);
+    const content = await post("/api/content", { pageUrl: "https://example.com/" });
+    expect(content.body).toBeNull();
+  });
+
+  it("refuses an appId that doesn't match the page's app", async () => {
+    const { status } = await post("/api/plan", { processId: "create-opportunity", pageUrl: "http://localhost:4310/opportunities", appId: "app_other" });
+    expect(status).toBe(404);
   });
 });
 

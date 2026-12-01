@@ -3,13 +3,14 @@
  * Every method takes the tenant ID: there is no query without a tenant filter.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { DiscoveryConfig, KnowledgePack, ProcessStory, StoryPage, StorySet } from "@adap/shared";
+import { ApplicationStory, DiscoveryConfig, DiscoveryRun, KnowledgePack, ProcessStory, StoryPage, StorySet, ValidationReport } from "@adap/shared";
 import type { Db } from "./db.js";
 import { PgLearning } from "./learning.js";
 
 export interface Tenant { id: string; name: string }
 export interface ApplicationRow { id: string; name: string; origin: string; environment: string }
 export interface KnowledgeVersion { appId: string; version: number; runId: string; pack: KnowledgePack; createdAt: string }
+export interface StoredRun { run: DiscoveryRun; story: ApplicationStory; report: ValidationReport; knowledge: KnowledgePack | null; createdAt: string }
 export interface WorkflowRow { id: string; title: string; currentVersion: number }
 export interface ExecutionRow {
   id: string; tenantId: string; appId: string; workflowId: string; workflowVersion: number; knowledgeVersion: number;
@@ -84,6 +85,7 @@ export class Store {
         await t.query("DELETE FROM app_configs WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM app_stories WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM element_labels WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
+        await t.query("DELETE FROM discovery_runs WHERE tenant_id = $1 AND app_id = $2", [tenantId, appId]);
         await t.query("DELETE FROM applications WHERE tenant_id = $1 AND id = $2", [tenantId, appId]);
         await t.query("INSERT INTO audit_log (tenant_id, actor, action, target, details) VALUES ($1, $2, 'application.delete', $3, $4)",
           [tenantId, actor, appId, JSON.stringify(removed)]);
@@ -202,6 +204,43 @@ export class Store {
       (await this.db.query<{ element_id: string; page_template: string; label: string; note: string; source: string }>(
         "SELECT element_id, page_template, label, note, source FROM element_labels WHERE tenant_id = $1 AND app_id = $2 ORDER BY page_template, element_id", [tenantId, appId])).rows
         .map((r) => ({ elementId: r.element_id, pageTemplate: r.page_template, label: r.label, note: r.note, source: r.source })),
+  };
+
+  // ------------------------------------------------------------ discovery runs (crawl evidence, story, report)
+  discoveryRuns = {
+    /** Store a run (re-saving the same run ID replaces its content, keeping its place in time). Validated before writing. */
+    save: async (tenantId: string, raw: { run: unknown; story: unknown; report: unknown; knowledge?: unknown }, createdBy = ""): Promise<void> => {
+      const run = DiscoveryRun.parse(raw.run);
+      const story = ApplicationStory.parse(raw.story);
+      const report = ValidationReport.parse(raw.report);
+      const knowledge = raw.knowledge ? KnowledgePack.parse(raw.knowledge) : null;
+      await this.db.query(
+        `INSERT INTO discovery_runs (tenant_id, app_id, run_id, run, story, report, knowledge, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (tenant_id, app_id, run_id) DO UPDATE SET run = EXCLUDED.run, story = EXCLUDED.story, report = EXCLUDED.report,
+           knowledge = EXCLUDED.knowledge`, // keeps created_at: re-saving (resume, re-import) doesn't reorder runs
+        [tenantId, run.application.id, run.runId, JSON.stringify(run), JSON.stringify(story), JSON.stringify(report), knowledge ? JSON.stringify(knowledge) : null, createdBy]);
+    },
+    /** The newest run of an app, or null. */
+    latest: async (tenantId: string, appId: string): Promise<StoredRun | null> => {
+      const r = (await this.db.query<Record<string, unknown>>(
+        "SELECT run, story, report, knowledge, created_at FROM discovery_runs WHERE tenant_id = $1 AND app_id = $2 ORDER BY created_at DESC LIMIT 1",
+        [tenantId, appId])).rows[0];
+      if (!r) return null;
+      const j = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v);
+      return {
+        run: DiscoveryRun.parse(j(r.run)), story: ApplicationStory.parse(j(r.story)), report: ValidationReport.parse(j(r.report)),
+        knowledge: r.knowledge ? KnowledgePack.parse(j(r.knowledge)) : null, createdAt: String(r.created_at),
+      };
+    },
+    /** Replace the knowledge pack stored with a run (after a rebuild). */
+    setKnowledge: async (tenantId: string, appId: string, runId: string, pack: KnowledgePack): Promise<void> => {
+      await this.db.query("UPDATE discovery_runs SET knowledge = $4 WHERE tenant_id = $1 AND app_id = $2 AND run_id = $3",
+        [tenantId, appId, runId, JSON.stringify(KnowledgePack.parse(pack))]);
+    },
+    list: async (tenantId: string, appId: string): Promise<{ runId: string; createdAt: string }[]> =>
+      (await this.db.query<{ run_id: string; created_at: string }>(
+        "SELECT run_id, created_at FROM discovery_runs WHERE tenant_id = $1 AND app_id = $2 ORDER BY created_at DESC", [tenantId, appId])).rows
+        .map((r) => ({ runId: r.run_id, createdAt: String(r.created_at) })),
   };
 
   // ------------------------------------------------------------ knowledge (immutable versions) + workflow versions

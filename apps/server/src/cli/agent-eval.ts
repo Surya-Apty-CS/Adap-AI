@@ -34,14 +34,28 @@ const Cases = z.object({
 });
 
 const { values: args } = parseArgs({ options: {
-  cases: { type: "string" }, pack: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
+  cases: { type: "string" }, pack: { type: "string" }, tenant: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
   all: { type: "boolean", default: false }, only: { type: "string" }, out: { type: "string" },
 } });
-if (!args.cases) { console.error("Usage: pnpm agent:eval --cases <file.json> [--model id] [--effort low|medium|high] [--all] [--out file]"); process.exit(2); }
+if (!args.cases) { console.error("Usage: pnpm agent:eval --cases <file.json> [--tenant id | --pack file] [--model id] [--effort low|medium|high] [--all] [--out file]"); process.exit(2); }
 
 const spec = Cases.parse(JSON.parse(readFileSync(resolve(args.cases), "utf8")));
-const packPath = resolve(args.pack ?? spec.pack ?? `output/${spec.appId}/latest/knowledge.json`);
-const pack = KnowledgePack.parse(JSON.parse(readFileSync(packPath, "utf8")));
+// The pack: --tenant → the app's latest knowledge version in the database; else a pack file (--pack, the spec, or the demo's output/).
+const tenant = args.tenant ?? process.env.ADAP_TENANT;
+async function loadPack(): Promise<KnowledgePack> {
+  if (tenant && !args.pack) {
+    if (!process.env.DATABASE_URL) throw new Error("--tenant needs DATABASE_URL: knowledge is stored in the database.");
+    const { connect, Store } = await import("@adap/persistence");
+    const db = await connect(process.env.DATABASE_URL);
+    try {
+      const k = await new Store(db).knowledge.latest(tenant, spec.appId);
+      if (!k) throw new Error(`Tenant "${tenant}" has no knowledge for ${spec.appId}.`);
+      return k.pack;
+    } finally { await db.close(); }
+  }
+  return KnowledgePack.parse(JSON.parse(readFileSync(resolve(args.pack ?? spec.pack ?? `output/${spec.appId}/latest/knowledge.json`), "utf8")));
+}
+const pack = await loadPack();
 const cfg = loadConfig();
 if (!cfg.anthropicApiKey) { console.error("ANTHROPIC_API_KEY is not set (.env)."); process.exit(2); }
 const model = args.model ?? cfg.models.agent;
