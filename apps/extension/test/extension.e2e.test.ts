@@ -250,6 +250,38 @@ describe("document-sourced guidance (demo content on demo fixture fields, no AI)
     await page.close();
   });
 
+  it("a dropdown whose list sits inside a padded floating panel: the panel, not just the list, cuts the ring", async () => {
+    const { page, tabId } = await openTab("/opportunities/new");
+    // Like many component libraries: aria-controls names the inner list; the floating panel around it (padding,
+    // a search box) is what lies over the field's edge. The list itself starts well below the ring.
+    await page.addStyleTag({ content: ".combo{position:relative} .pnl{position:absolute;top:100%;left:0;right:0;padding:18px 8px 8px;background:#fff;border:1px solid #ccc;z-index:10} .pnl:has(> #src-list[hidden]){display:none} #src-list{margin:0;padding:0}" });
+    await page.evaluate(() => { const ul = document.getElementById("src-list")!; const pnl = document.createElement("div"); pnl.className = "pnl"; ul.before(pnl); pnl.append(ul); });
+    const host = card(page, "adap-doc-show");
+    expect(await sw.evaluate(([id, l]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.showMe(id, l), [tabId, "Lead source"] as [number, string])).toBe(true);
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toBe("");
+    await page.getByRole("combobox", { name: "Lead source" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toContain("bottom");
+    expect(await host.locator(".edge[data-edge=bottom]").isVisible()).toBe(false);
+    expect(await host.locator(".edge[data-edge=top]").isVisible()).toBe(true);
+    await page.getByRole("option", { name: "Web" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toBe("");
+    await page.close();
+  });
+
+  it("a dropdown in a zero-height floating wrapper: the wrapper isn't taken for the panel, the list still cuts the ring", async () => {
+    const { page, tabId } = await openTab("/opportunities/new");
+    // A portal-style wrapper (absolute, no height) around a static list that lies over the field's edge.
+    await page.addStyleTag({ content: ".combo{position:relative} .wrap{position:absolute;top:100%;left:0;right:0;height:0;z-index:10} .wrap:has(> #src-list[hidden]){display:none} #src-list{margin:0;background:#fff;border:1px solid #ccc}" });
+    await page.evaluate(() => { const ul = document.getElementById("src-list")!; const w = document.createElement("div"); w.className = "wrap"; ul.before(w); w.append(ul); });
+    const host = card(page, "adap-doc-show");
+    expect(await sw.evaluate(([id, l]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.showMe(id, l), [tabId, "Lead source"] as [number, string])).toBe(true);
+    await page.getByRole("combobox", { name: "Lead source" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toContain("bottom");
+    await page.getByRole("option", { name: "Web" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toBe("");
+    await page.close();
+  });
+
   it("Employee contact type disables Save until it's changed", async () => {
     const { page } = await openTab("/accounts/1/edit");
     const save = page.getByRole("button", { name: "Save", exact: true });

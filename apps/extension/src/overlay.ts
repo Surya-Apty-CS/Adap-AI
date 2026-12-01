@@ -93,6 +93,27 @@ function within(node: Element | null, container: Element): boolean {
   for (let n = node; n; n = composedParent(n)) if (n === container) return true;
   return false;
 }
+/**
+ * The visible panel a popup sits in. A list named by `aria-controls` (or found by its role) is often only the
+ * inner part of a floating panel whose padding, search box or header lies over the field first. Climbs from the
+ * list to the first floating (absolute/fixed) box or app popup panel holding it; never to anything that holds
+ * the field itself, never to a box that doesn't enclose the list, and never to a page-sized box.
+ */
+function panelOf(p: Element, field: Element): Element {
+  let best = p;
+  for (let n: Element | null = p; n && n !== document.body && n !== document.documentElement; n = composedParent(n)) {
+    if (within(field, n)) break;
+    const pos = getComputedStyle(n).position;
+    // The list itself counts only when it floats (it matches the popup roles by definition).
+    if (pos === "absolute" || pos === "fixed" || (n !== p && n.matches(POPUP))) { best = n; break; }
+  }
+  if (best === p) return p;
+  // Only a real panel: it holds the list (not a zero-height portal wrapper, not smaller than what overflows it)
+  // and isn't page-sized.
+  const b = best.getBoundingClientRect(), pr = p.getBoundingClientRect();
+  if (b.width < 1 || b.height < 1 || b.left > pr.left + 1 || b.top > pr.top + 1 || b.right < pr.right - 1 || b.bottom < pr.bottom - 1) return p;
+  return b.width * b.height < window.innerWidth * window.innerHeight * 0.8 ? best : p;
+}
 const shown = (el: Element) => {
   const h = el as HTMLElement;
   if (typeof h.checkVisibility === "function" && !h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
@@ -426,16 +447,18 @@ export class Balloon {
     for (const id of ids) {
       let p: Element | null = null;
       try { p = root.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`) ?? document.getElementById(id); } catch { /* bad id */ }
-      if (p && !within(a, p) && shown(p)) { found.push(box(p.getBoundingClientRect())); els.push(p); }
+      if (p && !within(a, p) && shown(p)) { p = panelOf(p, a); if (!els.includes(p)) { found.push(box(p.getBoundingClientRect())); els.push(p); } }
     }
     // 2. Popups near the field (component libraries often render them at the end of <body>).
     const expanded = a.getAttribute("aria-expanded") === "true" || !!a.querySelector('[aria-expanded="true"]');
     if (!found.length && (expanded || this.engaged || within(deepActive(), a))) {
       const near: Box = { top: r.top - 480, bottom: r.bottom + 480, left: r.left - 480, right: r.right + 480 };
       const scopes = new Set<Document | ShadowRoot>([document, root]);
-      for (const s of scopes) for (const p of s.querySelectorAll(POPUP)) {
-        if (within(a, p)) continue; // the field itself, or a container of it (a form dialog), isn't its popup
-        if (!shown(p)) continue;
+      for (const s of scopes) for (const q of s.querySelectorAll(POPUP)) {
+        if (within(a, q)) continue; // the field itself, or a container of it (a form dialog), isn't its popup
+        if (!shown(q) || !overlaps(box(q.getBoundingClientRect()), near)) continue;
+        const p = panelOf(q, a);
+        if (els.includes(p)) continue;
         const b = box(p.getBoundingClientRect());
         if (overlaps(b, near) && (b.bottom - b.top) * (b.right - b.left) < window.innerWidth * window.innerHeight * 0.8) { found.push(b); els.push(p); }
       }
