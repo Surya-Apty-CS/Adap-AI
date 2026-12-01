@@ -441,6 +441,41 @@ describe("direct navigation to a named field (no step-by-step guide)", () => {
   });
 });
 
+describe("self-healing: a step whose element changed is re-found by its label, learned and served", () => {
+  it("heals the changed element, learns it from use, and the next plan carries the fix and the step's scores", async () => {
+    const { page, tabId } = await openTab("/accounts");
+    // A release changed the page: the "New Account" link is now a button elsewhere, with nothing the stored selectors know.
+    await page.evaluate(() => {
+      const old = [...document.querySelectorAll("a")].find((a) => a.textContent?.trim() === "New Account")!;
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "New Account";
+      b.addEventListener("click", () => { location.href = "/accounts/new"; });
+      old.closest("main, body")!.prepend(b);
+      old.remove();
+    });
+    await start(tabId, "create-account");
+    await expectBalloon(page, "New Account");
+    const host = page.locator("adap-guide[data-kind=step]");
+    await expect.poll(() => host.getAttribute("data-healed"), { timeout: 15_000 }).toBe("deterministic");
+    expect(await host.getAttribute("data-anchored")).toBe("true");
+    expect(await page.locator("adap-guide .detail").first().innerText()).toContain("found it by its label");
+    await page.getByRole("button", { name: "New Account" }).click();
+    await expectBalloon(page, "Account Name");
+    // The verdict and the step events reached the server: the next plan carries the fix and the scores.
+    const plan = async () => {
+      const r = await fetch(`${answers.url}/api/plan`, { method: "POST", body: JSON.stringify({ processId: "create-account", pageUrl: `${demo.baseUrl}/accounts` }) });
+      return ((await r.json()) as { steps: { id: string; healed?: { decidedBy: string }; stats?: { shown: number; completionRate: number }; element?: { selectors: { strategy: string; value: string }[] } }[] }).steps[0]!;
+    };
+    await expect.poll(async () => (await plan()).healed?.decidedBy, { timeout: 10_000 }).toBe("deterministic");
+    const first = await plan();
+    expect(first.element!.selectors.some((x) => x.strategy === "role-name" && x.value.includes('"button"'))).toBe(true);
+    // Step events go in batches: shown first, the completion a moment later.
+    await expect.poll(async () => (await plan()).stats?.completionRate ?? 0, { timeout: 10_000 }).toBe(1);
+    expect((await plan()).stats!.shown).toBe(1);
+    await page.close();
+  });
+});
+
 describe("stories: guidance from on-screen words when no selector exists", () => {
   const anchored = (page: Page) => page.locator("#adap-guide-root").getAttribute("data-anchored").catch(() => null);
   it("finds each element by label, role and screen area, and completes the guide", async () => {

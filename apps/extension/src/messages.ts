@@ -1,5 +1,5 @@
 /** Message contracts between side panel, background service worker and content scripts. */
-import type { Answer, AppContent, AskTurn, Workflow, WorkflowStep } from "@adap/shared";
+import type { Answer, AppContent, AskTurn, HealCandidate, HealDecision, HealOutcome, StepEvent, Workflow, WorkflowStep } from "@adap/shared";
 
 export type ToBackground =
   /** history: the last few turns in the side panel, so the AI can follow up ("and how do I save it?"). */
@@ -19,6 +19,12 @@ export type ToBackground =
   | { type: "guide:not-found"; stepId: string }
   /** The live page named a field the stored step text couldn't: keep the side panel's list in sync. */
   | { type: "guide:relabel"; stepId: string; instruction: string }
+  /** Self-healing: the step's element is gone; these live elements match its labels. Answers HealDecision | null. */
+  | { type: "heal:ask"; stepId: string; candidates: HealCandidate[]; pageTitle: string }
+  /** Self-healing: the user's verdict on a healed element (completed the step with it, or not). */
+  | { type: "heal:outcome"; outcome: Omit<HealOutcome, "pageUrl" | "appId" | "processId"> }
+  /** What the user did at a guided step (step scores). */
+  | { type: "step:event"; event: Omit<StepEvent, "processId"> }
   // document-sourced content
   | { type: "content:get" } // from content scripts: tips/rules/checklists for this tab's app
   | { type: "content:for-tab"; tabId: number }
@@ -87,6 +93,12 @@ export interface GuideSession {
   showLabel?: string;
   /** Waiting for the user to pick where to start (an open window may be theirs): what the page showed. */
   choosing?: PageUi;
+  /** Steps already reported as shown (step scores count each step once per guide). */
+  shownIds?: string[];
+  /** "stepId:kind" of found / healed / not-found events already reported (once per step per guide). */
+  reported?: string[];
+  /** Heal decisions per step, by the candidates they were made for: a re-shown step doesn't ask (or pay) again. */
+  healCache?: Record<string, { keys: string; decision: HealDecision }>;
 }
 
 export type FromBackground = { type: "guide:update"; session: GuideSession | null; tabId: number };

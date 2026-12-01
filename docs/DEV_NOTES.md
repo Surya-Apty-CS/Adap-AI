@@ -1498,3 +1498,100 @@ The decision should be generic (roles, list structure, the balloon's words), not
 - Matching labels by substring: rejected. "Print" would match "printer"; whole words avoid that.
 
 
+
+
+---
+
+## 2026-12-01 — Self-healing steps and step scores (ADR 0008)
+
+**Why:** the owner asked for an automatic element and page healer that works for any configured application. When
+a step's element isn't found:
+- search the page by the stored label or text;
+- if several elements match, ask the AI, sending every candidate's metadata, the process goal, the current step's
+  context and the broken step;
+- update the database on every error and learn from mistakes;
+- use the AI for unclear decisions.
+
+Separately, score every guided step from user behaviour in its own table, to learn which steps matter and the
+other ways people do them.
+
+**What:**
+- **Page search** (`packages/dom-engine/src/healer.ts`):
+  - `stepLabels` collects the stored name, the story label, the instruction's bold words and the names people
+    used before.
+  - `healCandidates` matches every interactive element's names (accessible name, caption, placeholder, title, key)
+    as exact, near, prefix, contains or shared words. It scores label quality, role fit, visibility, area and
+    nearby text, and returns up to 12 candidates with metadata. The extension's own UI is skipped.
+  - `liveSelectors` (in `analyze.ts`) builds selectors for a live element, keeping only those that find exactly it.
+- **Extension** (`apps/extension/src/heal.ts`):
+  - `healStep` runs once, about 2 s into the usual 8 s search. It sends the candidates through the background
+    (`heal:ask`, with goal, step n of m and the neighbouring steps) to `/api/heal`.
+  - On a pick, the balloon anchors to that element, says the screen changed, and carries `data-healed`.
+  - `StepTracker` watches each shown step and reports events through the background in batches. It also sends
+    the verdict on a healed element (`heal:outcome`). The events are:
+    - found or healed;
+    - completed (with ms), or Done pressed;
+    - skipped;
+    - other way: the control used instead before Done, labels only, never sensitive fields.
+  - The background reports "shown" (once per step per guide), "not found", and skips pressed in the side panel.
+- **Server** (`apps/server/src/learning/healer.ts`, `server.ts`):
+  - `decideHeal` decides in order: learned fix present; one clear exact or near match (score ≥ 78, ≥ 18 ahead);
+    then the AI for anything unclear (`healElement`, recovery model, structured output, pick used at confidence
+    ≥ 0.55); else none.
+  - Elements picked wrongly before are removed first, and other ways rank up.
+  - Routes: `/api/heal` (decides, records the attempt), `/api/heal/outcome` and `/api/steps/events`.
+  - `/api/plan` runs `applyLearning`: an active fix's selectors go first, the step is marked `healed`, and every
+    step gets `stats`.
+- **Storage:** `005_learning.sql` adds `step_heals`, `heal_events` and `step_element_scores`. `learning.ts` holds
+  `PgLearning` (`store.learning`) and `MemoryLearning` (file mode), with the same rules: a confirmed element
+  becomes the fix or adds a hit; a rejection or a fix no longer found adds a miss; misses beating hits retire it;
+  rejected keys aren't picked again until confirmed more often. `statsFromRows` computes importance (Beta(1,1)
+  posterior of done versus skipped), rates, the average time and up to 3 weighted other ways.
+- **Shared types:** `packages/shared/src/healing.ts` (requests, decisions, outcomes, events, stats).
+  `WorkflowStep` gains optional `healed` and `stats`.
+- **Docs:** ADR 0008. The learning README is updated.
+
+**Verification:**
+- Unit tests:
+  - label matching and the page search, plus `liveSelectors` resolving to the element (jsdom);
+  - the learning rules in both stores (embedded Postgres and memory, 10 tests);
+  - the decision order with an AI double, checking what the AI is sent, wrong-pick exclusion and other-way
+    ranking;
+  - plan merging;
+  - an HTTP flow in database mode: decide, confirm, the next plan carries the fix and stats, and the next break is
+    decided "learned" without the AI.
+- Extension e2e: on the demo app, the "New Account" link is replaced by a button the stored selectors can't find.
+  The guide heals it (deterministic), anchors the balloon, the user clicks, and the next plan carries the fix and
+  the step's scores.
+- Full e2e: 36/36. Unit: all passing. Typecheck clean.
+
+**Alternatives considered:**
+- AI on every not-found step: rejected. It is slower and costs more, and most breaks have one clear match.
+- Writing fixes into new knowledge versions: rejected. Packs are immutable and built by discovery; a serve-time
+  overlay lets a wrong fix retire on its own.
+- Activating a fix as soon as it's picked: rejected. A wrong highlight would reach everyone; a fix serves others
+  only after a user completes the step with it.
+- Hiding or auto-skipping steps people often skip: not done yet. The scores need traffic first; they're served for
+  the healer, the AI and future authoring.
+
+**Review round 1 (10 fixes, 2 owner decisions):**
+- **Once per step:** found, healed and not-found count once per step per guide; re-shown steps don't re-ask
+  (decisions cached per candidate set) and no longer pile up AI calls, heal records or stale misses.
+- **Frames:** a heal is refused once another frame has found the step (labels-only steps inside a frame).
+- **Latency:** the heal runs beside the search for the original (which wins if it turns up); the page waits at most
+  7 s; the AI call has an 8 s timeout and no retry.
+- **Trust:** the server takes the step from the knowledge pack (unknown steps: 400) and accepts a verdict only for
+  the element it picked.
+- **Shifting ids:** fixes and wrong picks carry a step signature (instruction and element name hash); a fix for
+  whatever step had the id before isn't applied.
+- **Privacy:** other ways never come from rows, grids, list boxes or trees, and a field is named by its caption;
+  candidate attributes keep identity attributes only.
+- **Numbered labels:** "Line 1" no longer matches "Line 10".
+- **Duplicate keys:** a learned key decides only when one candidate has it; a wrong key excludes only a unique one.
+- Also: a healed element is followed through re-renders by its identity; learning routes have their own rate
+  budget; a cheap pre-filter speeds up the page search; the unused key helper is gone.
+- **Owner decisions:** a skip rejects a healed pick only on a required step. Healing still starts at about 2 s, but a
+  dialog or dropdown that opens meanwhile, with the pick outside it, rules the pick out and healing runs once more.
+- Tests added: verdict for another element refused; signatures; duplicate learned and wrong keys; AI failing or
+  answering an unknown id; unknown step 400; numbered labels; no data attributes in candidates; StepTracker
+  (verdicts once, other ways never from rows or values, skips on optional steps give no verdict).

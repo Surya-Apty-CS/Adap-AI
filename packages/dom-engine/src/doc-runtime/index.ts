@@ -29,7 +29,7 @@ export interface Locator {
 }
 
 /** Roles a person would call by the same word ("click X" works for a button, a link or a menu item). */
-const ROLE_FAMILY: Record<string, string[]> = {
+export const ROLE_FAMILY: Record<string, string[]> = {
   button: ["button", "link", "menuitem", "tab", "option"], link: ["link", "button", "menuitem", "tab"],
   menuitem: ["menuitem", "option", "button", "link"], tab: ["tab", "button", "link"], option: ["option", "menuitem", "button", "checkbox", "radio"],
   combobox: ["combobox", "listbox", "textbox", "searchbox"], listbox: ["listbox", "combobox"], textbox: ["textbox", "searchbox", "combobox"],
@@ -37,7 +37,7 @@ const ROLE_FAMILY: Record<string, string[]> = {
 };
 
 /** Titles of the containers around an element (dialog, form, section, panel, landmark), nearest first. */
-function areaText(el: Element): string {
+export function areaText(el: Element): string {
   const parts: string[] = [];
   let depth = 0;
   for (let c = composedParent(el); c && depth < 12; c = composedParent(c), depth++) {
@@ -50,7 +50,7 @@ function areaText(el: Element): string {
   }
   return norm(parts.join(" | "));
 }
-function nearText(el: Element): string {
+export function nearText(el: Element): string {
   let c: Element | null = el;
   for (let i = 0; i < 3 && c; i++) c = composedParent(c);
   return norm((c ?? el).textContent ?? "").slice(0, 2000);

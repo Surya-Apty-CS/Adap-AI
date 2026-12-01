@@ -247,6 +247,19 @@ export function resolveOne(doc: Document, c: { strategy: RawElement["candidates"
   return m.length === 1 ? m[0]! : null;
 }
 
+/**
+ * Selectors for a live element, built and checked on the page as it is now (self-healing stores these once a
+ * re-found element is confirmed). Only candidates that match exactly this element are kept, best first.
+ */
+export function liveSelectors(doc: Document, el: Element, max = 6): { strategy: RawElement["candidates"][number]["strategy"]; value: string; shadowHostPath: string[] }[] {
+  const { index } = collect(doc);
+  let name = "";
+  try { name = accessibleName(el).name; } catch { /* unnamed */ }
+  let raw: ReturnType<typeof buildCandidates> = [];
+  try { raw = buildCandidates(el, roleOf(el), name, doc, index); } catch { return []; }
+  return raw.filter((c) => c.resolvesToTarget).slice(0, max).map(({ strategy, value, shadowHostPath }) => ({ strategy, value, shadowHostPath }));
+}
+
 /** Re-validate selectors (e.g. after a reload): match count + identity signature of a unique match. */
 export function checkSelectors(
   doc: Document,

@@ -3,7 +3,7 @@
  * and re-plans after every navigation so guidance continues from wherever the user goes.
  * Session state lives in chrome.storage.session (MV3 service workers are stopped when idle).
  */
-import type { Answer, AppContent, PageSnapshot, Workflow, WorkflowStep } from "@adap/shared";
+import type { Answer, AppContent, HealDecision, HealRequest, PageSnapshot, StepEvent, Workflow, WorkflowStep } from "@adap/shared";
 import { hashRoute, toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { FromBackground, GuideSession, PageUi, ToBackground, ToContent } from "./messages.js";
 import { NOT_ALLOWED, panelRequestAllowed, startSiteGate } from "./site-gate.js";
@@ -60,12 +60,86 @@ async function show(tabId: number): Promise<void> {
     if (s.showLabel) await toTab(tabId, { type: "docs:show", anchorLabel: s.showLabel }); // arrived: highlight the field
     return;
   }
+  // Step scores: each step counts as shown once per guide (re-plans and re-renders show it again).
+  if (step.source === "process" && !s.shownIds?.includes(step.id)) {
+    s.shownIds = [...(s.shownIds ?? []), step.id].slice(-200);
+    queueEvent(tabId, s, { stepId: step.id, kind: "shown" });
+  }
   await saveSession(s);
   if (step.kind === "goto") { await toTab(tabId, { type: "guide:hide" }); return; } // the side panel shows "Take me there"
   // The plan knows which page the tab is on (with the app's URL rules): a step of another page isn't searched for here.
   const here = s.workflow.fromTemplate;
   const elsewhere = !!here && !!step.pageTemplate && step.pageTemplate !== "*" && step.pageTemplate !== here;
   await toTab(tabId, { type: "guide:show", step, index: s.index, total: s.workflow.steps.length, title: s.title, ...(elsewhere ? { elsewhere } : {}) });
+}
+
+// ------------------------------------------------------------------ learning: step events and self-healing
+/** Step events wait here briefly and go to the server in batches (per tab: the page decides the app). */
+const eventQueue = new Map<number, { pageUrl: string; appId?: string; events: StepEvent[] }>();
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+/** Reported once per step per guide (re-plans and re-renders show a step again). */
+const ONCE = new Set<StepEvent["kind"]>(["found", "healed", "not-found"]);
+/**
+ * Queue a step event. Found / healed / not-found count once per step per guide, and not-found not at all once the
+ * step was found. Mutates the session's record of what was reported: the caller saves the session.
+ */
+function queueEvent(tabId: number, s: GuideSession, e: Omit<StepEvent, "processId">): void {
+  // Navigation steps aren't scored. A step no longer in the plan (a re-plan after it was done) still counts.
+  if (s.workflow.steps.some((x) => x.id === e.stepId && x.source !== "process")) return;
+  if (ONCE.has(e.kind)) {
+    const done = s.reported ?? [];
+    const was = (k: string) => done.includes(`${e.stepId}:${k}`);
+    if (was(e.kind) || (e.kind === "not-found" && (was("found") || was("healed")))) return;
+    s.reported = [...done, `${e.stepId}:${e.kind}`].slice(-400);
+  }
+  const q = eventQueue.get(tabId) ?? { pageUrl: "", ...(s.workflow.appId ? { appId: s.workflow.appId } : {}), events: [] };
+  q.events.push({ ...e, processId: s.processId });
+  eventQueue.set(tabId, q);
+  clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => void flushEvents(), q.events.length >= 20 ? 0 : 1500);
+}
+async function flushEvents(): Promise<void> {
+  const batches = [...eventQueue.entries()];
+  eventQueue.clear();
+  for (const [tabId, q] of batches) {
+    const url = q.pageUrl || (await chrome.tabs.get(tabId).catch(() => null))?.url;
+    if (!url) continue;
+    for (let i = 0; i < q.events.length; i += 50) {
+      await api("/api/steps/events", { pageUrl: url, ...(q.appId ? { appId: q.appId } : {}), events: q.events.slice(i, i + 50) }).catch(() => {}); // best effort
+    }
+  }
+}
+
+/** The page found no element for the current step: ask the server which of the page's look-alikes it is now. */
+async function healAsk(tabId: number, pageUrl: string, msg: Extract<ToBackground, { type: "heal:ask" }>): Promise<HealDecision | null> {
+  const s = await getSession(tabId);
+  const step = s && current(s);
+  if (!s || !step || step.id !== msg.stepId || step.source !== "process") return null;
+  // Another frame already found the step's element (a step described only by its label, inside a frame): no heal.
+  if (s.reported?.includes(`${step.id}:found`)) return null;
+  // Asked before for the same elements (the step was shown again): the same answer, without asking the server again.
+  const keys = msg.candidates.map((c) => c.key).sort().join("\n");
+  const cached = s.healCache?.[step.id];
+  if (cached && cached.keys === keys) return cached.decision;
+  const plain = (t: string | undefined) => t?.replace(/\*\*/g, "").slice(0, 500);
+  const prev = s.workflow.steps[s.index - 1], next = s.workflow.steps[s.index + 1];
+  const req: HealRequest = {
+    ...(s.workflow.appId ? { appId: s.workflow.appId } : {}), pageUrl, pageTitle: msg.pageTitle,
+    processId: s.processId, processTitle: s.title, stepIndex: s.index, totalSteps: s.workflow.steps.length,
+    ...(prev ? { previous: plain(prev.instruction)! } : {}), ...(next ? { next: plain(next.instruction)! } : {}),
+    step: {
+      id: step.id, instruction: plain(step.instruction)!, ...(step.detail ? { detail: plain(step.detail)! } : {}), ...(step.action ? { action: step.action } : {}),
+      pageTemplate: step.pageTemplate, ...(step.element ? { role: step.element.role, name: step.element.name } : step.target?.role ? { role: step.target.role } : {}),
+      ...(step.target ? { label: step.target.label } : {}), completion: step.completion.kind, selectors: (step.element?.selectors ?? []).slice(0, 20),
+    },
+    candidates: msg.candidates.slice(0, 15),
+  };
+  const decision = await api<HealDecision>("/api/heal", req).catch(() => null);
+  if (decision) {
+    const again = await getSession(tabId);
+    if (again) { again.healCache = { ...Object.fromEntries(Object.entries(again.healCache ?? {}).slice(-30)), [step.id]: { keys, decision } }; await saveSession(again); }
+  }
+  return decision;
 }
 
 /** The process steps on the page the plan starts from (or on any page). */
@@ -405,8 +479,32 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
           return sendResponse({ ok: true });
         case "guide:skip":
         case "guide:step-done":
+          // A skip from the side panel (the page's balloon reports its own) counts for the step's scores.
+          if (tabId && msg.type === "guide:skip" && !sender.tab) { const s = await getSession(tabId); if (s && current(s)?.id === msg.stepId) queueEvent(tabId, s, { stepId: msg.stepId, kind: "skipped" }); } // not a once-kind: nothing to save
           if (tabId) await stepDone(tabId, msg.stepId);
           return sendResponse({ ok: true });
+        case "heal:ask":
+          return sendResponse(tabId && sender.tab?.url ? await healAsk(tabId, sender.tab.url, msg) : null);
+        case "heal:outcome": {
+          const s = tabId ? await getSession(tabId) : null;
+          if (s && sender.tab?.url) {
+            await api("/api/heal/outcome", { ...msg.outcome, pageUrl: sender.tab.url, processId: s.processId, ...(s.workflow.appId ? { appId: s.workflow.appId } : {}) }).catch(() => {});
+          }
+          return sendResponse({ ok: true });
+        }
+        case "step:event": {
+          const s = tabId ? await getSession(tabId) : null;
+          if (s && tabId) {
+            const before = s.reported?.length;
+            queueEvent(tabId, s, msg.event);
+            if (s.reported?.length !== before) {
+              // Merge only what this handler changed into the latest session (a step may have completed meanwhile).
+              const latest = await getSession(tabId);
+              if (latest) { latest.reported = [...new Set([...(latest.reported ?? []), ...(s.reported ?? [])])].slice(-400); await saveSession(latest); }
+            }
+          }
+          return sendResponse({ ok: true });
+        }
         case "content:get":
           return sendResponse(await contentFor(sender.tab?.url));
         case "content:for-tab":
@@ -442,6 +540,7 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
         case "guide:not-found": {
           const s = tabId ? await getSession(tabId) : null;
           if (s && current(s)?.id === msg.stepId) {
+            queueEvent(tabId!, s, { stepId: msg.stepId, kind: "not-found" });
             s.message = `I can't find "${current(s)!.instruction.replace(/\*\*/g, "")}" on this page. Do it yourself and press Done, skip it, or re-plan.`;
             await saveSession(s);
           }

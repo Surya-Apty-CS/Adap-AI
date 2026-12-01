@@ -5,7 +5,8 @@
  *
  * Operations are added per phase (see docs/PLAN-M3.md):
  *   intent            (now)   which process the user means + a conceptual explanation
- *   recoverElement    (2d)    best live candidate for a missing element, from minimal context
+ *   healElement       (now)   which live element a guided step's missing element is now (closed candidate list,
+ *                             with the process goal and the step's context), with a score per candidate
  *   classifyChange    (2e)    minor UI change vs. changed business process
  *   extractInputs     (3)     user text/voice → workflow field values
  *   findElement       (4)     natural-language element/page discovery
@@ -13,7 +14,7 @@
  *   agent             (now)   a tool-using loop for questions the matcher can't settle: the agent calls lookup
  *                             functions (knowledge, live page, routes) and finishes with one final-tool call
  */
-import type { KnowledgePack } from "@adap/shared";
+import type { HealCandidate, KnowledgePack } from "@adap/shared";
 
 /** inputTokens is billing-equivalent where caching applies: cache writes count 1.25x and cache reads 0.1x. */
 export interface Usage { model: string; inputTokens: number; outputTokens: number }
@@ -24,6 +25,23 @@ export interface IntentOutput { processId: string | null; explanation: string; c
 /** Candidates are the app's own fields (closed list); the provider may only answer with one of their ids, or null. */
 export interface FindFieldInput { question: string; currentPage?: string; candidates: { id: string; label: string; where: string }[] }
 export interface FindFieldOutput { id: string | null; recordName: string | null; confidence: "high" | "medium" | "low" }
+
+/**
+ * A guided step's element is gone (the page changed): which live element is it now? Candidates are elements
+ * found on the page by the step's labels (closed list); the answer is one of their ids or null, a confidence
+ * and a 0..1 score for every candidate. Callers check the pick against the list and the live page.
+ */
+export interface HealInput {
+  goal: { processTitle: string; stepIndex: number; totalSteps: number; previous?: string | undefined; next?: string | undefined };
+  step: { instruction: string; detail?: string | undefined; action?: string | undefined; role?: string | undefined; name?: string | undefined; label?: string | undefined; completion: string; selectors: string[] };
+  page: { title: string; template: string };
+  /** rect as "x,y wxh"; pageScore: the page-side match score. */
+  candidates: (Omit<HealCandidate, "rect" | "score"> & { rect: string; pageScore: number })[];
+  /** Elements picked wrongly for this step before (their keys), and elements people used for it (other ways). */
+  wrong: string[];
+  usedBefore: { key: string; weight: number }[];
+}
+export interface HealOutput { id: string | null; confidence: number; reason: string; scores: { id: string; score: number }[] }
 
 /** A function the agent may call; `run` returns text for the model and throws on bad input (sent back as an error). */
 export interface AgentToolSpec {
@@ -62,6 +80,8 @@ export interface AiProvider {
   findField?(input: FindFieldInput): Promise<{ result: FindFieldOutput | null; usage: Usage }>;
   /** Optional: providers without it keep the single-call intent/findField path. */
   agent?(input: AgentInput): Promise<{ result: AgentOutput | null; usage: Usage }>;
+  /** Optional: without it, an unclear heal is left unanchored (the user is asked to do the step). */
+  healElement?(input: HealInput): Promise<{ result: HealOutput | null; usage: Usage }>;
 }
 
 /** Wraps a provider: measures latency and reports usage/cost to a sink (the ai_calls table). */
@@ -85,5 +105,6 @@ export function withUsageLogging(
     intent: logged("intent", (i: IntentInput) => p.intent(i)),
     ...(p.findField ? { findField: logged("findField", (i: FindFieldInput) => p.findField!(i)) } : {}),
     ...(p.agent ? { agent: logged("agent", (i: AgentInput) => p.agent!(i)) } : {}),
+    ...(p.healElement ? { healElement: logged("healElement", (i: HealInput) => p.healElement!(i)) } : {}),
   };
 }

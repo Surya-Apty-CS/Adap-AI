@@ -10,6 +10,7 @@
  */
 import { z } from "zod";
 import { ActionKind, ElementId, FrameHop, SelectorStrategy, VerificationStatus } from "./model.js";
+import { StepStats } from "./healing.js";
 
 export const ElementRef = z.object({
   elementId: ElementId,
@@ -308,6 +309,10 @@ export const WorkflowStep = z.object({
   /** choose-record: links leading to this template count as "a record". */
   recordLinkTemplate: z.string().optional(),
   ...StepStoryFields,
+  /** The step's element was re-found on a changed page and the fix confirmed by use (self-healing). */
+  healed: z.object({ decidedBy: z.string(), confidence: z.number(), hits: z.number() }).optional(),
+  /** What people do with this step (importance, other ways); see healing.ts. */
+  stats: StepStats.optional(),
 });
 export type WorkflowStep = z.infer<typeof WorkflowStep>;
 

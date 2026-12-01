@@ -6,3 +6,4 @@ export * from "./app-config.js";
 export * from "./stories.js";
 export * from "./page-snapshot.js";
 export * from "./tenants.js";
+export * from "./healing.js";

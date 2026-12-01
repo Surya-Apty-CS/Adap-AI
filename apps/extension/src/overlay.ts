@@ -337,6 +337,9 @@ export class Balloon {
     this.start(anchor);
   }
 
+  /** A data attribute on the balloon's host (tests and diagnostics read it). */
+  mark(name: string, value: string): void { this.host.dataset[name] = value; }
+
   /** Point at a new element (the app re-rendered the target) without rebuilding the card. */
   retarget(target: Element): void {
     this.target = target;

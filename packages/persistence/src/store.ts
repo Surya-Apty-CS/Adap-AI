@@ -5,6 +5,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DiscoveryConfig, KnowledgePack, ProcessStory, StoryPage, StorySet } from "@adap/shared";
 import type { Db } from "./db.js";
+import { PgLearning } from "./learning.js";
 
 export interface Tenant { id: string; name: string }
 export interface ApplicationRow { id: string; name: string; origin: string; environment: string }
@@ -26,7 +27,10 @@ const stable = (v: unknown): string =>
   : JSON.stringify(v);
 
 export class Store {
-  constructor(private db: Db) {}
+  constructor(private db: Db) { this.learning = new PgLearning(db); }
+
+  /** Healed step elements, heal outcomes and step behaviour counters (self-healing and step learning). */
+  readonly learning: PgLearning;
 
   // ------------------------------------------------------------ tenants & API keys
   tenants = {

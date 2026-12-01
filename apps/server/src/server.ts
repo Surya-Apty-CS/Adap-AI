@@ -4,6 +4,9 @@
  *   GET  /api/health       { ok, mode, ai }
  *   POST /api/ask   { question, pageUrl }                           → Answer (three-part)        [auth]
  *   POST /api/plan  { processId, pageUrl, completedStepIds, appId?, ui? } → Workflow (+appId, version) [auth]
+ *   POST /api/heal          HealRequest  → HealDecision: which live element a missing step element is now   [auth]
+ *   POST /api/heal/outcome  HealOutcome  → { ok }: the user's verdict on a heal (learned from)               [auth]
+ *   POST /api/steps/events  StepEventsBody → { ok }: what people did at guided steps (step scores)           [auth]
  *
  * Modes:
  *   file mode      (no DATABASE_URL): knowledge from output/<app>/latest/knowledge.json, no auth (dev only)
@@ -15,13 +18,14 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { answerForNavigation, answerQuestion, fieldCandidates, navigationToField, planToPage, planWorkflow, plannerSettled, relatedProcesses, templateOf, writtenSteps } from "@adap/guide-core";
-import { connect, migrate, Store, type Db } from "@adap/persistence";
-import { AskTurn, PageSnapshot, type Answer, type AppContent } from "@adap/shared";
+import { connect, MemoryLearning, migrate, statsFromRows, Store, type Db, type LearningRepo } from "@adap/persistence";
+import { AskTurn, HealOutcome, HealRequest, PageSnapshot, StepEventsBody, stepSig, type Answer, type AppContent, type HealDecision } from "@adap/shared";
 import { askAgent } from "./agent-answer.js";
 import { AnthropicProvider } from "./ai/anthropic.js";
 import { withUsageLogging, type AiProvider } from "./ai/provider.js";
 import { costUsd, loadConfig } from "./config.js";
 import { DbKnowledgeSource, FileKnowledgeSource, packFor, type KnowledgeSource } from "./knowledge-source.js";
+import { applyLearning, decideHeal } from "./learning/healer.js";
 import { ApiKeyAuth, LocalDevAuth, RateLimiter, type AuthProvider, type Principal } from "./security/auth.js";
 /** "a receipt" / "an opportunity". */
 const an = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
@@ -70,6 +74,8 @@ export async function startAnswerServer(opts: {
   const source: KnowledgeSource = store ? new DbKnowledgeSource(store) : new FileKnowledgeSource(resolve(opts.outDir ?? cfg.outputDir));
   const auth: AuthProvider = store ? new ApiKeyAuth(store) : new LocalDevAuth();
   const limiter = new RateLimiter(cfg.rateLimitPerMinute);
+  // What guidance learns from use: in the database, or in memory in file mode (development).
+  const learning: LearningRepo = store?.learning ?? new MemoryLearning();
   const ai: AiProvider | null = opts.ai !== undefined ? opts.ai : cfg.anthropicApiKey ? new AnthropicProvider(cfg.anthropicApiKey, cfg.models, cfg.agentEffort) : null;
   /** Per-request wrapper so usage/cost is logged against the right tenant. */
   const aiFor = (tenantId: string): AiProvider | null => ai && withUsageLogging(ai, async (op, u, ms, ok, error) => {
@@ -119,11 +125,13 @@ export async function startAnswerServer(opts: {
           ...(source.kind === "files" ? { apps: (await source.all("local")).map(({ pack: p }) => ({ appId: p.appId, origin: p.origin, processes: p.processes.map((x) => x.title) })) } : {}),
         });
       }
-      if (req.method !== "POST" || !["/api/ask", "/api/plan", "/api/content"].includes(url.pathname)) throw new HttpError(404, "Not found.");
+      if (req.method !== "POST" || !["/api/ask", "/api/plan", "/api/content", "/api/heal", "/api/heal/outcome", "/api/steps/events"].includes(url.pathname)) throw new HttpError(404, "Not found.");
 
       const principal = await auth.authenticate(req);
       if (!principal) throw new HttpError(401, "Missing or invalid API key. Set it in the extension's Settings.");
-      if (!limiter.allow(principal.tenantId)) throw new HttpError(429, "Too many requests. Try again in a minute.");
+      // Learning reports (heals, verdicts, step events) have their own budget: many guided users never starve answers and plans.
+      const learningRoute = url.pathname === "/api/heal" || url.pathname === "/api/heal/outcome" || url.pathname === "/api/steps/events";
+      if (!limiter.allow(learningRoute ? `${principal.tenantId}:learning` : principal.tenantId)) throw new HttpError(429, "Too many requests. Try again in a minute.");
       const body = await readJson(req);
 
       if (url.pathname === "/api/ask") {
@@ -219,6 +227,54 @@ export async function startAnswerServer(opts: {
         return send(res, 200, c);
       }
 
+      if (url.pathname === "/api/heal") {
+        const sent = parse(HealRequest, body);
+        const hit = await packFor(source, principal.tenantId, sent.pageUrl, sent.appId);
+        if (!hit) throw new HttpError(404, "No knowledge for this page's application.");
+        const appId = hit.pack.appId;
+        // Only a step of the app's own processes, described as stored (never as the client says it is).
+        const stored = hit.pack.processes.find((p) => p.id === sent.processId)?.steps.find((x) => x.id === sent.step.id);
+        if (!stored) throw new HttpError(400, `Unknown step "${sent.step.id}" of process "${sent.processId}".`);
+        const sig = stepSig(stored);
+        const r: typeof sent = { ...sent, step: {
+          id: stored.id, instruction: stored.instruction.replace(/\*\*/g, "").slice(0, 500), ...(stored.detail ? { detail: stored.detail.slice(0, 500) } : {}), action: stored.action,
+          pageTemplate: stored.pageTemplate, ...(stored.element ? { role: stored.element.role, name: stored.element.name } : stored.target?.role ? { role: stored.target.role } : {}),
+          ...(stored.target ? { label: stored.target.label } : {}), completion: sent.step.completion, selectors: (stored.element?.selectors ?? []).slice(0, 20),
+        } };
+        const pageTemplate = templateOf(hit.pack, r.pageUrl) ?? "";
+        const [fix, wrong, rows] = await Promise.all([
+          learning.heal(principal.tenantId, appId, r.step.id), learning.wrongKeys(principal.tenantId, appId, r.step.id, sig), learning.scores(principal.tenantId, appId, r.processId),
+        ]);
+        // A fix learned for whatever step had this id before re-discovery isn't this step's.
+        const heal = fix && fix.stepSig === sig ? fix : null;
+        const d = await decideHeal(r, { heal, wrong, stats: statsFromRows(rows).get(r.step.id), pageTemplate }, aiFor(principal.tenantId));
+        if (d.staleFix) await learning.stale(principal.tenantId, appId, r.step.id);
+        const healId = await learning.recordHeal(principal.tenantId, {
+          appId, processId: r.processId, stepId: r.step.id, stepSig: sig, pageTemplate, decidedBy: d.decidedBy, pickKey: d.pickKey, confidence: d.confidence, candidates: r.candidates.length,
+          details: { reason: d.reason, scores: d.scores, excluded: d.excluded, aiUsed: d.aiUsed, candidates: r.candidates.map((c) => ({ id: c.id, key: c.key, match: c.match, score: c.score, visible: c.visible })) },
+        });
+        await audit(principal, "heal", `${appId}/${r.step.id}`, { decidedBy: d.decidedBy, candidates: r.candidates.length, picked: d.pick !== null });
+        const out: HealDecision = { pick: d.pick, confidence: d.confidence, decidedBy: d.decidedBy, reason: d.reason, healId, scores: d.scores };
+        return send(res, 200, out);
+      }
+
+      if (url.pathname === "/api/heal/outcome") {
+        const o = parse(HealOutcome, body);
+        const hit = await packFor(source, principal.tenantId, o.pageUrl, o.appId);
+        if (!hit) throw new HttpError(404, "No knowledge for this page's application.");
+        const ok = await learning.outcome(principal.tenantId, { ...o, appId: hit.pack.appId });
+        await audit(principal, "heal-outcome", `${hit.pack.appId}/${o.stepId}`, { outcome: o.outcome, accepted: ok });
+        return send(res, 200, { ok });
+      }
+
+      if (url.pathname === "/api/steps/events") {
+        const b = parse(StepEventsBody, body);
+        const hit = await packFor(source, principal.tenantId, b.pageUrl, b.appId);
+        if (!hit) return send(res, 200, { ok: false });
+        await learning.addEvents(principal.tenantId, hit.pack.appId, b.events);
+        return send(res, 200, { ok: true });
+      }
+
       // /api/plan
       const { processId, pageUrl, completedStepIds, appId, ui } = parse(PlanBody, body);
       const hit = await packFor(source, principal.tenantId, pageUrl, appId);
@@ -226,7 +282,10 @@ export async function startAnswerServer(opts: {
       const toPage = processId.startsWith("page:") ? processId.slice(5) : null;
       if (toPage ? !hit.pack.pages.some((p) => p.template === toPage) : !hit.pack.processes.some((p) => p.id === processId))
         throw new HttpError(400, toPage ? `Unknown page "${toPage}".` : `Unknown process "${processId}".`);
-      const wf = toPage ? planToPage(hit.pack, toPage, pageUrl) : planWorkflow(hit.pack, processId, pageUrl, completedStepIds, ui);
+      const planned = toPage ? planToPage(hit.pack, toPage, pageUrl) : planWorkflow(hit.pack, processId, pageUrl, completedStepIds, ui);
+      // What was learned: confirmed fixes of steps whose elements moved, and what people do at each step.
+      const [heals, rows] = await Promise.all([learning.heals(principal.tenantId, hit.pack.appId), learning.scores(principal.tenantId, hit.pack.appId, processId)]);
+      const wf = applyLearning(planned, heals, statsFromRows(rows));
       await audit(principal, "plan", `${hit.pack.appId}/${processId}`, { steps: wf.steps.length, completed: completedStepIds.length, knowledgeVersion: hit.version });
       return send(res, 200, { ...wf, appId: hit.pack.appId, knowledgeVersion: hit.version });
     } catch (e) {

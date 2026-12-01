@@ -8,6 +8,7 @@ import type { WorkflowStep } from "@adap/shared";
 import { toUrlTemplate } from "@adap/shared/url-template"; // not the index: that pulls in zod
 import type { PageUi, ToBackground, ToContent } from "./messages.js";
 import { Balloon } from "./overlay.js";
+import { healStep, keyOf, refindHealed, StepTracker } from "./heal.js";
 import { relabelInstruction } from "./relabel.js";
 import { confirmLeave, findRecord, handleDocMessage, pointAt, startDocGuides } from "./doc-guides.js";
 import { hasUnsavedIn, startPageState, unsavedFields } from "./page-state.js";
@@ -162,11 +163,39 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   if (isRecord ? window.top !== window : !frameMatches(step)) return;
   if (msg.elsewhere && window.top !== window) return;
 
-  // Elements can render late (SPA, modals): poll for up to 8 s.
+  // Elements can render late (SPA, modals): poll for up to 8 s. After about 2 s without a match the page has
+  // probably changed: the healer looks for the step's element by its labels, in the background, while polling for
+  // the original goes on. The original turning up wins. A dialog or dropdown that opened meanwhile, with the pick
+  // outside it, rules the pick out (it was a look-alike behind what the step is about): healing then runs again on
+  // the page as it is now (once).
   let el: Element | null = null;
-  for (let i = 0; i < (msg.elsewhere ? 0 : 27) && token === showToken; i++) {
+  let healed: Awaited<ReturnType<typeof healStep>> = null;
+  // One frame heals: the step's own frame (the top frame for steps without a frame path). Process steps only.
+  const mayHeal = !isRecord && !msg.elsewhere && step.source === "process" && (window.top === window || !!step.element?.framePath.length);
+  const extra = mayHeal ? [...await popupSelectors(), "[role=listbox]"] : [];
+  let healing: { opened: Element[]; result?: Awaited<ReturnType<typeof healStep>> } | null = null;
+  let healTries = 0, nextHeal = 6;
+  const startHeal = () => {
+    const h: NonNullable<typeof healing> = { opened: openContainers(extra) };
+    healing = h;
+    healTries++;
+    void healStep(step).catch(() => null).then((r) => { h.result = r; });
+  };
+  for (let i = 0; (i < (msg.elsewhere ? 0 : 27) || (healing && (healing as { result?: unknown }).result === undefined && i < 40)) && token === showToken; i++) {
     el = isRecord ? findRecordList(step) : findElement(step);
     if (el) break;
+    if (mayHeal && !healing && healTries < 2 && i >= nextHeal) startHeal();
+    const h = healing as { opened: Element[]; result?: Awaited<ReturnType<typeof healStep>> } | null;
+    if (h && h.result !== undefined) {
+      const pick = h.result;
+      healing = null;
+      nextHeal = Infinity; // no pick: the server (or the AI) couldn't tell; asking again on the same page won't help
+      if (pick?.el.isConnected) {
+        const appeared = openContainers(extra).filter((c) => !h.opened.includes(c));
+        if (!appeared.length || appeared.some((c) => holds(c, pick.el))) { healed = pick; el = pick.el; break; }
+        nextHeal = i + 4; // a window or list opened elsewhere: look again once it has settled
+      }
+    }
     await new Promise((r) => setTimeout(r, 300));
   }
   if (token !== showToken) return;
@@ -176,33 +205,46 @@ async function onShow(msg: Extract<ToContent, { type: "guide:show" }>): Promise<
   if (!el && !msg.elsewhere) send({ type: "guide:not-found", stepId: step.id });
 
   let finished = false;
-  const done = (how: string) => { if (finished) return; finished = true; send({ type: "guide:step-done", stepId: step.id, how }); };
+  // What the user does at this step (step scores), and the verdict on a healed element (learning).
+  // Only the frame that found the element, or the top frame when none did, reports.
+  const tracker = el || window.top === window ? new StepTracker(step, isRecord ? null : el, healed?.decision ?? null) : null;
+  const done = (how: string) => { if (finished) return; finished = true; tracker?.finish(how); send({ type: "guide:step-done", stepId: step.id, how }); };
   balloon = new Balloon({
     done: () => done("manual"),
-    skip: () => { finished = true; send({ type: "guide:skip", stepId: step.id }); },
-    stop: () => { send({ type: "guide:stop" }); clear(); },
+    skip: () => { finished = true; tracker?.finish("skip"); send({ type: "guide:skip", stepId: step.id }); },
+    stop: () => { tracker?.stop(); send({ type: "guide:stop" }); clear(); },
   });
   // Name the field as the user sees it, when the stored text could only say "this field".
   const instruction = el && !isRecord ? relabelInstruction(step.instruction, liveFieldLabel(el)) : step.instruction;
   if (instruction !== step.instruction) send({ type: "guide:relabel", stepId: step.id, instruction });
   balloon.show(el, {
     stepId: step.id, title: msg.title, index: msg.index, total: msg.total, instruction,
-    ...(msg.elsewhere ? { detail: "This step is on another page. Open the right record or page first: the guide carries on when you get there." } : step.detail ? { detail: step.detail } : {}),
+    ...(msg.elsewhere ? { detail: "This step is on another page. Open the right record or page first: the guide carries on when you get there." }
+      : healed ? { detail: [step.detail, "This screen has changed since the guide was made: I found it by its label."].filter(Boolean).join(" ") }
+      : step.detail ? { detail: step.detail } : {}),
     required: step.required, anchored: !!el || !!msg.elsewhere,
   });
   let unwatch = watch(step, el, done);
   // Frameworks re-render fields: follow the replacement element so the
   // ring stays on it and completion is still detected.
+  const healedKey = healed && el ? keyOf(el).key : null;
+  let ticks = 0;
   const follow = el && !isRecord ? setInterval(() => {
     if (finished || el!.isConnected) return;
-    const again = findElement(step);
+    // A healed element isn't known to the stored selectors: it is re-found by its identity (one match only).
+    // That walks the page, so every 2 s, and not past a minute (the window it was in closed for good).
+    ticks++;
+    const refind = healedKey && ticks % 4 === 0 && ticks <= 120;
+    const again = findElement(step) ?? (refind ? refindHealed(step, healedKey) : null);
     if (!again || again === el) return;
     el = again;
+    tracker?.retarget(again);
     balloon?.retarget(again);
     unwatch();
     unwatch = watch(step, again, done);
   }, 500) : undefined;
-  cleanup = () => { clearInterval(follow); unwatch(); };
+  if (healed) balloon.mark("healed", healed.decision.decidedBy);
+  cleanup = () => { clearInterval(follow); unwatch(); tracker?.stop(); };
 }
 
 /** The app's own popup panels (component-library overlays without ARIA roles), from its UI profile. */

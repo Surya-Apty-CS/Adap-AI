@@ -1,5 +1,5 @@
 export * from "./types.js";
-export { scanDocument, checkSelectors, signatureOf, resolveOne } from "./analyze.js";
+export { scanDocument, checkSelectors, signatureOf, resolveOne, liveSelectors } from "./analyze.js";
 export { walkDeep, shadowRootOf, composedParent } from "./traverse.js";
 export { accessibleName } from "./accessible-name.js";
 export { isDynamicValue, isSensitive } from "./stability.js";
@@ -12,3 +12,4 @@ export { visualLabel, keyLabel, liveFieldLabel, labelHints, type LabelHint } fro
 export { balloonFocus, fieldAnchor, isFieldControl, listAnchor } from "./field-anchor.js";
 export type { BalloonFocus } from "./field-anchor.js";
 export { roleOf } from "./roles.js";
+export { healCandidates, labelMatch, normLabel, stepLabels, type HealHit, type HealMatchKind, type HealWant } from "./healer.js";
