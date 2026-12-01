@@ -221,6 +221,35 @@ describe("document-sourced guidance (demo content on demo fixture fields, no AI)
     await page.close();
   });
 
+  it("a dropdown opening over the highlight: the ring's edge under it is left out, and comes back when it closes", async () => {
+    const { page, tabId } = await openTab("/opportunities/new");
+    // Like a component library's dropdown: the list floats over the page right under the field.
+    await page.addStyleTag({ content: ".combo{position:relative} #src-list{position:absolute;top:100%;left:0;right:0;margin:0;background:#fff;border:1px solid #ccc;z-index:10}" });
+    const host = card(page, "adap-doc-show");
+    expect(await sw.evaluate(([id, l]: [number, string]) => (globalThis as unknown as { __adapTest: Hook }).__adapTest.showMe(id, l), [tabId, "Lead source"] as [number, string])).toBe(true);
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toBe("");
+    await page.getByRole("combobox", { name: "Lead source" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toContain("bottom");
+    const shown = (side: string) => host.locator(`.edge[data-edge=${side}]`).isVisible();
+    expect(await shown("bottom")).toBe(false);
+    expect(await shown("top")).toBe(true);
+    // Written only on change: the app's observers don't get a record every frame.
+    const writes = await page.evaluate(() => new Promise<number>((done) => {
+      let n = 0;
+      const mo = new MutationObserver((r) => { n += r.length; });
+      mo.observe(document.getElementById("adap-doc-show")!, { attributes: true, attributeFilter: ["data-ring-cut"] });
+      setTimeout(() => { mo.disconnect(); done(n); }, 600);
+    }));
+    expect(writes).toBe(0);
+    // Nothing of ours lies over the list's first option.
+    const opt = await page.getByRole("option", { name: "Web" }).boundingBox();
+    const over = await page.evaluate(([x, y]) => document.elementsFromPoint(x!, y!)[0]?.localName, [opt!.x + 5, opt!.y + 2]);
+    expect(over).not.toBe("adap-guide");
+    await page.getByRole("option", { name: "Web" }).click();
+    await expect.poll(() => host.getAttribute("data-ring-cut")).toBe("");
+    await page.close();
+  });
+
   it("Employee contact type disables Save until it's changed", async () => {
     const { page } = await openTab("/accounts/1/edit");
     const save = page.getByRole("button", { name: "Save", exact: true });

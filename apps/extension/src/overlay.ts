@@ -13,12 +13,17 @@
  *    framed whole, a field is held by its wrapper (lookups swap their input when clicked), buttons and
  *    links stay exact. One highlight per balloon, never a list and an option at once.
  *  - Pointing at an option, the card still keeps clear of its whole list so every option stays readable.
+ *  - The target's own popup (a dropdown, lookup results, a calendar) opening over or under the ring: the ring
+ *    is drawn as four edges and each edge is left out where the popup lies on it (ringEdges).
  */
 import { balloonFocus, composedParent } from "@adap/dom-engine";
+import { ringEdges, type Box, type Side } from "./ring.js";
 
 const STYLE = `
 :host { all: initial; }
 .ring { position: fixed; pointer-events: none; border: 3px solid #2f6fed; border-radius: 8px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); transition: top .12s ease, left .12s ease, width .12s ease, height .12s ease, box-shadow .2s ease; z-index: 2147483646; }
+.edge { position: fixed; pointer-events: none; background: #2f6fed; border-radius: 2px; box-shadow: 0 0 0 4px rgba(47,111,237,.25); z-index: 2147483646; }
+.edge[hidden] { display: none; }
 .card { position: fixed; z-index: 2147483647; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; color: #1d2433; border-radius: 10px; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; box-shadow: 0 10px 30px rgba(15,23,42,.25); border: 1px solid #dfe3ea; }
 .card.warn { border-color: #d97706; }
 .card.covered, .arrow.covered { visibility: hidden; pointer-events: none; }
@@ -64,8 +69,6 @@ export interface InfoContent {
   tone?: "info" | "warn";
   buttons: { label: string; primary?: boolean; onClick(): void }[];
 }
-
-interface Box { top: number; left: number; bottom: number; right: number }
 
 /** Popups apps open next to a field, by ARIA role (application-neutral). */
 const POPUP_ROLES = ["[role=listbox]", "[role=menu]", "[role=tree]", "[role=dialog]:not([aria-modal=true])", "[role=grid][aria-label*=alendar i]", "[popover]:popover-open"];
@@ -246,6 +249,12 @@ export class Balloon {
   private text: string[] = [];
   private engaged = false;
   private popup: Box | null = null;
+  /**
+   * The open popups one by one (the ring's edges are cut where each lies, not where their union would). Found
+   * every 200 ms, measured every frame: the ring and its gaps move together when the page scrolls.
+   */
+  private popups: Element[] = [];
+  private edges = {} as Record<Side, HTMLDivElement>;
   private lastPopupCheck = 0;
   private lastAdopt = 0;
   private jump: HTMLButtonElement;
@@ -264,8 +273,9 @@ export class Balloon {
     this.host = document.createElement("adap-guide");
     this.host.id = id;
     this.root = this.host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
+    this.root.innerHTML = `<style>${STYLE}</style><div class="ring" hidden></div><div class="edge" data-edge="top" hidden></div><div class="edge" data-edge="right" hidden></div><div class="edge" data-edge="bottom" hidden></div><div class="edge" data-edge="left" hidden></div><div class="card" data-adap-card></div><div class="arrow" hidden></div><button class="jump" data-adap-jump hidden></button>`;
     this.ring = this.root.querySelector(".ring")!;
+    for (const e of this.root.querySelectorAll<HTMLDivElement>(".edge")) this.edges[e.dataset.edge as Side] = e;
     this.card = this.root.querySelector(".card")!;
     this.jump = this.root.querySelector(".jump")!;
     this.arrow = this.root.querySelector(".arrow")!;
@@ -383,7 +393,7 @@ export class Balloon {
     const anchor = target && this.anchorFor(target);
     const same = anchor === this.anchor;
     this.anchor = anchor;
-    if (!same) { this.engaged = false; this.popup = null; this.userScrolled = false; this.placeKey = ""; }
+    if (!same) { this.engaged = false; this.popup = null; this.popups = []; this.userScrolled = false; this.placeKey = ""; }
     // Already working in the field (e.g. a tip shown on focus).
     if (anchor && within(deepActive(), anchor)) this.engaged = true;
     this.adopt();
@@ -409,13 +419,14 @@ export class Balloon {
     this.lastPopupCheck = now;
     const a = this.anchor!;
     const found: Box[] = [];
+    const els: Element[] = [];
     // 1. What the control says it controls.
     const ids = [a, ...a.querySelectorAll("[aria-controls],[aria-owns]")].flatMap((x) => `${x.getAttribute("aria-controls") ?? ""} ${x.getAttribute("aria-owns") ?? ""}`.split(/\s+/)).filter(Boolean);
     const root = a.getRootNode() as Document | ShadowRoot;
     for (const id of ids) {
       let p: Element | null = null;
       try { p = root.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`) ?? document.getElementById(id); } catch { /* bad id */ }
-      if (p && !within(a, p) && shown(p)) found.push(box(p.getBoundingClientRect()));
+      if (p && !within(a, p) && shown(p)) { found.push(box(p.getBoundingClientRect())); els.push(p); }
     }
     // 2. Popups near the field (component libraries often render them at the end of <body>).
     const expanded = a.getAttribute("aria-expanded") === "true" || !!a.querySelector('[aria-expanded="true"]');
@@ -426,9 +437,10 @@ export class Balloon {
         if (within(a, p)) continue; // the field itself, or a container of it (a form dialog), isn't its popup
         if (!shown(p)) continue;
         const b = box(p.getBoundingClientRect());
-        if (overlaps(b, near) && (b.bottom - b.top) * (b.right - b.left) < window.innerWidth * window.innerHeight * 0.8) found.push(b);
+        if (overlaps(b, near) && (b.bottom - b.top) * (b.right - b.left) < window.innerWidth * window.innerHeight * 0.8) { found.push(b); els.push(p); }
       }
     }
+    this.popups = els;
     this.popup = found.length ? found.reduce(union) : null;
     return this.popup;
   }
@@ -442,7 +454,7 @@ export class Balloon {
     this.arrow.hidden = true; // shown below only when the card sits beside a visible target
     this.setCovered(false);
     if (!r || (r.width === 0 && r.height === 0)) {
-      this.ring.hidden = true;
+      this.hideRing();
       this.jump.hidden = true;
       this.place(16, vw - cw - 16, vw, vh, cw, ch);
       return;
@@ -453,7 +465,7 @@ export class Balloon {
     if (!seen) {
       // Out of view (the user scrolled away, or the page wouldn't scroll): no ring over unrelated content,
       // the card waits at the edge it's beyond, with a button that brings it back.
-      this.ring.hidden = true;
+      this.hideRing();
       const down = r.top >= vh || (r.top > 0 && r.left >= vw);
       this.jump.textContent = down ? "↓ Scroll to the highlighted item" : "↑ Scroll to the highlighted item";
       this.jump.hidden = false;
@@ -469,12 +481,11 @@ export class Balloon {
     // Checked every 200 ms (9 hit-tests); the field's own popup and our own balloons never count as cover.
     if (now - this.lastCoverCheck > 200) { this.lastCoverCheck = now; this.covered = exposure(this.anchor!, seen, popup) < 0.7; }
     if (this.covered) {
-      this.ring.hidden = true;
+      this.hideRing();
       this.setCovered(true);
       return;
     }
-    this.ring.hidden = false;
-    Object.assign(this.ring.style, { top: `${seen.top - 4}px`, left: `${seen.left - 4}px`, width: `${seen.right - seen.left + 8}px`, height: `${seen.bottom - seen.top + 8}px` });
+    this.drawRing({ top: seen.top - 4, left: seen.left - 4, bottom: seen.bottom + 4, right: seen.right + 4 });
 
     // Keep clear of the target, the list around a pointed-at option (every option stays readable) and any
     // open popup; prefer the side when a popup is open (it usually drops below).
@@ -531,6 +542,46 @@ export class Balloon {
       Object.assign(this.arrow.style, { left: `${x - 6}px`, top: `${y - 6}px` });
       this.arrow.hidden = false;
     }
+  }
+
+  /**
+   * The ring around `frame`: whole while nothing of the target's lies on it; four edges, each left out where
+   * an open popup of the target lies (over it or under it), once one does.
+   */
+  private drawRing(frame: Box): void {
+    // Measured now (a popup that closed since the last search no longer cuts anything).
+    const open = this.popups.filter((p) => p.isConnected && shown(p)).map((p) => box(p.getBoundingClientRect()));
+    const { edges, cut } = ringEdges(frame, open);
+    this.setRingCut(cut.join(" "));
+    if (!cut.length) {
+      for (const e of Object.values(this.edges)) e.hidden = true;
+      // Back from edges (or from hidden): in place at once, not sliding in from where it was last drawn.
+      if (this.ring.hidden) { this.ring.style.transition = "none"; requestAnimationFrame(() => { this.ring.style.transition = ""; }); }
+      this.ring.hidden = false;
+      Object.assign(this.ring.style, { top: `${frame.top}px`, left: `${frame.left}px`, width: `${frame.right - frame.left}px`, height: `${frame.bottom - frame.top}px` });
+      return;
+    }
+    this.ring.hidden = true;
+    for (const side of ["top", "right", "bottom", "left"] as const) {
+      const el = this.edges[side], e = edges[side];
+      el.hidden = !e;
+      if (!e) continue;
+      const across = side === "top" ? frame.top : side === "bottom" ? frame.bottom - 3 : side === "left" ? frame.left : frame.right - 3;
+      Object.assign(el.style, side === "top" || side === "bottom"
+        ? { top: `${across}px`, left: `${e.from}px`, width: `${e.to - e.from}px`, height: "3px" }
+        : { top: `${e.from}px`, left: `${across}px`, width: "3px", height: `${e.to - e.from}px` });
+    }
+  }
+
+  private hideRing(): void {
+    this.ring.hidden = true;
+    for (const e of Object.values(this.edges)) e.hidden = true;
+    this.setRingCut("");
+  }
+
+  /** Written only on change: the host is in the page's DOM, and the app's observers would see every write. */
+  private setRingCut(v: string): void {
+    if (this.host.dataset.ringCut !== v) this.host.dataset.ringCut = v;
   }
 
   private setCovered(on: boolean): void {

@@ -1623,3 +1623,31 @@ other ways people do them.
 **Alternatives considered:**
 - No balloon for fields either: rejected. The user still needs to see where the field is, and the field's workflows were asked for in the same balloon earlier.
 - Auto-starting on every matched answer, typed ones too: rejected. The owner asked for voice; typed questions keep the explicit click.
+
+---
+
+## 2026-12-01 — The highlight steps aside where a field's dropdown opens over it
+
+**Why:** a select, lookup, search or date field opens its list or calendar right against the field. The highlight ring is drawn above the page, so its bottom edge (or a side) cut a line through the list's first row, or the list slid under it. The owner asked for the ring to be split into four edges and for an edge to become transparent where something of the field's lies on it.
+
+**What:**
+- `ring.ts` (`ringEdges`, pure geometry): given the ring's outer box and the open popups' boxes, it returns each edge's part to draw. A popup on an edge's line or glow cuts that edge, with room for the glow; the longest part left is kept, and a part shorter than 12 px is dropped. It also returns which edges were cut.
+- `overlay.ts` (`Balloon.drawRing`): while nothing lies on the ring it is drawn whole, as before, with rounded corners. Once a popup touches it, the ring is drawn as four edges (`.edge` divs, the same colour and glow), each one left out where the popup is. The host's `data-ring-cut` lists the cut edges (tests, diagnostics).
+- "Related to the field" is what the balloon already took as the field's popup: what its `aria-controls`/`aria-owns` name, else an open listbox, menu, tree, non-modal dialog, calendar grid or open popover near it once the user is working in the field, plus the app's own popup selectors from its UI profile. They are now kept one by one, so an edge is cut only where a popup really is, not where their union would be. Anything else over the field still counts as cover (the balloon hides, as before).
+- Effects, by where the popup opens: below drops the bottom edge and the sides stop above it; to the right drops the right edge and shortens top and bottom; above (near the bottom of the screen) drops the top edge.
+
+**Verification:**
+- Unit tests for `ringEdges`: no popup, a list below, a calendar to the right, a narrow panel under part of an edge, a list above.
+- Extension e2e: the demo's Lead source dropdown, styled to float over the page. The ring is whole, the bottom edge goes when the list opens (the top edge stays, and nothing of ours lies over the first option), and the ring is whole again once an option is picked.
+- Unit 385/385, e2e 37/37, typecheck clean.
+- Code review round 1 fixes:
+  - the popups are found every 200 ms but measured every frame, so the gaps move with the ring when the page scrolls, and a popup that closed stops cutting at once;
+  - `data-ring-cut` is written only when it changes (the host is in the page's DOM, and an app's observers would otherwise get a record every frame; the e2e checks it);
+  - when every edge is cut to a sliver, the longest part is still drawn;
+  - the whole ring reappears in place instead of sliding in.
+
+**Alternatives considered:**
+- Hiding the whole ring while a popup is open: rejected. The user would lose which field the list belongs to.
+- Drawing the ring below the app's popups (a lower stacking order): not possible from outside the app's stacking contexts, and the ring would still show through gaps.
+- Cutting a whole side whenever a popup touches any of it: rejected. A list below would then remove both sides too, leaving only the top line.
+- A native `<select>`'s list is drawn by the browser outside the page and can't be measured: unchanged.
